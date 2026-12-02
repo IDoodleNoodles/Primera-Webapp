@@ -7,12 +7,12 @@ export type UserSession = {
   role: Role
 }
 
-export type PatientAccount = {
+export type AdminAccount = {
   uid: string
   name: string
-  username: string
   email: string
-  status: string
+  role: string
+  active: boolean
   createdAt: string
   lastActive: string
 }

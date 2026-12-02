@@ -1,18 +1,20 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
+  createAdminAccount,
+  deleteAdminAccount,
   fetchAdminDashboard,
+  fetchAdminAccounts,
   fetchAuditLogs,
-  fetchPatientAccounts,
   recordAuditExport,
-  resetPatientPassword,
-  setPatientAccountStatus,
-  updatePatientAccount,
+  resetAdminPassword,
+  setAdminAccountStatus,
+  updateAdminAccount,
 } from '../services/portalService'
 import type { AccountCursor, AdminDashboard } from '../services/portalService'
-import type { AuditLog, PatientAccount } from '../types'
+import type { AdminAccount, AuditLog } from '../types'
 
 type Section = 'overview' | 'accounts' | 'audit'
 
@@ -39,19 +41,14 @@ function ErrorState({ message, retry }: { message: string; retry: () => void }) 
   return <section className="panel state-block state-error"><p>{message}</p><button className="button primary" onClick={retry}>Retry</button></section>
 }
 
-type AccountAction = {
-  account: PatientAccount
-  type: 'status' | 'reset'
-}
-
 function Overview({ dashboard }: { dashboard: AdminDashboard }) {
   return (
     <div className="page">
-      <header className="page-header"><div><p className="eyebrow">Admin portal</p><h2>Account overview</h2></div><Link className="button primary" to="/admin/accounts">Manage patient accounts</Link></header>
+      <header className="page-header"><div><p className="eyebrow">Admin portal</p><h2>Account overview</h2></div><Link className="button primary" to="/admin/accounts">Manage admin accounts</Link></header>
       <section className="metric-grid" aria-label="Account summary">
-        <article className="metric-card"><span>Total patient accounts</span><strong>{dashboard.totalPatientAccounts}</strong><small>Basic account records</small></article>
-        <article className="metric-card"><span>Active accounts</span><strong>{dashboard.activePatientAccounts}</strong><small>Currently enabled</small></article>
-        <article className="metric-card"><span>Disabled accounts</span><strong>{dashboard.disabledPatientAccounts}</strong><small>Currently disabled</small></article>
+        <article className="metric-card"><span>Total admin accounts</span><strong>{dashboard.totalAdminAccounts}</strong><small>Administrator profiles</small></article>
+        <article className="metric-card"><span>Active admins</span><strong>{dashboard.activeAdminAccounts}</strong><small>Currently enabled</small></article>
+        <article className="metric-card"><span>Disabled admins</span><strong>{dashboard.disabledAdminAccounts}</strong><small>Currently disabled</small></article>
       </section>
       <section className="panel">
         <div className="panel-heading"><div><p className="eyebrow">Audit log</p><h3>Recent activity</h3></div><Link className="button" to="/admin/audit">View all</Link></div>
@@ -77,70 +74,136 @@ function AuditTable({ logs }: { logs: AuditLog[] }) {
 }
 
 function Accounts() {
-  const [accounts, setAccounts] = useState<PatientAccount[]>([])
-  const [nextCursor, setNextCursor] = useState<Awaited<ReturnType<typeof fetchPatientAccounts>>['nextCursor']>(null)
+  const [accounts, setAccounts] = useState<AdminAccount[]>([])
+  const [nextCursor, setNextCursor] = useState<Awaited<ReturnType<typeof fetchAdminAccounts>>['nextCursor']>(null)
   const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState<PatientAccount | null>(null)
-  const [fields, setFields] = useState({ name: '', username: '' })
+  const [editing, setEditing] = useState<AdminAccount | null>(null)
+  const [fields, setFields] = useState({ name: '', email: '', role: 'admin' as 'admin' | 'superadmin' })
+  const [creating, setCreating] = useState(false)
+  const [pendingDelete, setPendingDelete] = useState<AdminAccount | null>(null)
+  const [pendingStatus, setPendingStatus] = useState<AdminAccount | null>(null)
+  const [pendingReset, setPendingReset] = useState<AdminAccount | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState('')
-  const [pendingAction, setPendingAction] = useState<AccountAction | null>(null)
+  const requestRef = useRef(0)
 
   const load = useCallback(async (pageCursor: AccountCursor | null = null) => {
-    setLoading(true)
-    setError('')
+    const requestId = ++requestRef.current
+    setLoading(true); setError('')
     try {
-      const page = await fetchPatientAccounts(search, pageCursor)
-      setAccounts(page.accounts)
-      setNextCursor(page.nextCursor)
+      const page = await fetchAdminAccounts(search, pageCursor)
+      if (requestId !== requestRef.current) return
+      setAccounts(page.accounts); setNextCursor(page.nextCursor)
+    } catch (loadError) {
+      if (requestId !== requestRef.current) return
+      setAccounts([]); setNextCursor(null)
+      setError(loadError instanceof Error ? loadError.message : 'Unable to load administrator accounts.')
+    } finally {
+      if (requestId === requestRef.current) setLoading(false)
     }
-    catch (loadError) { setError(loadError instanceof Error ? loadError.message : 'Unable to load patient accounts.') }
-    finally { setLoading(false) }
   }, [search])
 
   useEffect(() => {
+    ++requestRef.current
     const timer = window.setTimeout(() => { void load() }, 300)
     return () => window.clearTimeout(timer)
   }, [load])
 
-  async function save(event: FormEvent) {
+  async function saveCreate(event: FormEvent) {
+    event.preventDefault(); setBusy('create'); setError(''); setMessage('')
+    try {
+      const uid = await createAdminAccount(fields)
+      setCreating(false); setFields({ name: '', email: '', role: 'admin' })
+      setMessage(`Admin account created with UID ${uid}. Send a password reset so the administrator can set a password.`); await load()
+    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Unable to create administrator account.') }
+    finally { setBusy('') }
+  }
+
+  async function saveEdit(event: FormEvent) {
     event.preventDefault()
     if (!editing) return
-    setBusy('save'); setError(''); setMessage('')
+    setBusy('edit'); setError(''); setMessage('')
     try {
-      await updatePatientAccount(editing.uid, { name: fields.name.trim(), username: fields.username.trim() })
-      setEditing(null); setMessage('Account updated.'); await load()
-    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Unable to update account.') }
+      await updateAdminAccount(editing.uid, fields)
+      setEditing(null); setMessage('Admin account updated.'); await load()
+    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Unable to update administrator account.') }
     finally { setBusy('') }
   }
 
-  async function toggle(account: PatientAccount) {
-    const status = account.status === 'disabled' ? 'active' : 'disabled'
-    setBusy(account.uid); setError(''); setMessage('')
-    try { await setPatientAccountStatus(account.uid, status); setMessage(`Account ${status === 'active' ? 'enabled' : 'disabled'}.`); await load() }
-    catch (toggleError) { setError(toggleError instanceof Error ? toggleError.message : 'Unable to change account status.') }
+  async function confirmStatus() {
+    if (!pendingStatus) return
+    setBusy('status'); setError(''); setMessage('')
+    try {
+      await setAdminAccountStatus(pendingStatus.uid, !pendingStatus.active)
+      setPendingStatus(null); setMessage(`Admin account ${pendingStatus.active ? 'disabled' : 'enabled'}.`); await load()
+    } catch (statusError) { setError(statusError instanceof Error ? statusError.message : 'Unable to change administrator status.') }
     finally { setBusy('') }
   }
 
-  async function reset(account: PatientAccount) {
-    setBusy(account.uid); setError(''); setMessage('')
-    try { await resetPatientPassword(account.uid); setMessage('Password reset issued. Recovery instructions were sent to the account email.') }
-    catch (resetError) { setError(resetError instanceof Error ? resetError.message : 'Unable to issue password reset.') }
+  async function confirmDelete() {
+    if (!pendingDelete) return
+    setBusy('delete'); setError(''); setMessage('')
+    try {
+      await deleteAdminAccount(pendingDelete.uid)
+      setPendingDelete(null); setMessage('Admin account deleted.'); await load()
+    } catch (deleteError) { setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete administrator account.') }
+    finally { setBusy('') }
+  }
+
+  async function confirmReset() {
+    if (!pendingReset) return
+    setBusy('reset'); setError(''); setMessage('')
+    try {
+      await resetAdminPassword(pendingReset.uid)
+      setPendingReset(null); setMessage('Password reset issued. Recovery instructions were sent to the administrator email.')
+    } catch (resetError) { setError(resetError instanceof Error ? resetError.message : 'Unable to issue password reset.') }
     finally { setBusy('') }
   }
 
   return <div className="page">
-    <header className="page-header"><div><p className="eyebrow">Patient accounts</p><h2>Basic information and status</h2></div></header>
-    <p className="muted">Only name, username, email, status, created date, and last active are available here. Patient accounts are created in the mobile app. Status changes affect Android login enforcement; this portal cannot disable Firebase Authentication users.</p>
-    {message && <p className="form-message" data-testid="reset-success-msg" role="status">{message}</p>}{error && accounts.length > 0 && <p className="form-error" data-testid="reset-error-msg" role="alert">{error}</p>}
+    <header className="page-header"><div><p className="eyebrow">Administrator management</p><h2>Admin accounts</h2></div><button className="button primary" onClick={() => { setCreating(true); setEditing(null); setFields({ name: '', email: '', role: 'admin' }) }}>Create admin</button></header>
+    {message && <p className="form-message" data-testid="admin-success-msg" role="status">{message}</p>}
+    {error && accounts.length > 0 && <p className="form-error" role="alert">{error}</p>}
     <section className="panel">
-      <label>Search accounts<input data-testid="account-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, username, or email" /></label>
-      {loading ? <div className="state-block"><p>Loading accounts...</p></div> : error && accounts.length === 0 ? <ErrorState message={error} retry={() => void load()} /> : accounts.length === 0 ? <div className="state-block"><p>No accounts found.</p></div> : <><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Status</th><th>Created</th><th>Last active</th><th>Actions</th></tr></thead><tbody>{accounts.map((account) => <tr key={account.uid} data-testid={`admin-row-${account.email}`}><td>{account.name || 'Not set'}</td><td>{account.username || 'Not set'}</td><td>{account.email || 'Not set'}</td><td><span className={`status-badge ${account.status === 'disabled' ? 'status-warning' : 'status-good'}`}>{account.status}</span></td><td>{formatDate(account.createdAt)}</td><td>{formatDate(account.lastActive)}</td><td className="table-actions"><button className="button" onClick={() => { setEditing(account); setFields({ name: account.name, username: account.username }) }}>Edit</button><button className="button" disabled={busy !== ''} onClick={() => setPendingAction({ account, type: 'status' })}>{account.status === 'disabled' ? 'Enable' : 'Disable'}</button><button className="button" data-testid="reset-password-btn" aria-label={`Reset password for ${account.email}`} disabled={busy !== ''} onClick={() => setPendingAction({ account, type: 'reset' })}>Reset password</button></td></tr>)}</tbody></table></div>{nextCursor && <button className="button" onClick={() => void load(nextCursor)}>Next page</button>}</>}
+      <label>Search admin accounts<input data-testid="account-search" type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name or email" /></label>
+      {loading ? (
+        <div className="state-block"><p>Loading accounts...</p></div>
+      ) : error && accounts.length === 0 ? (
+        <ErrorState message={error} retry={() => void load()} />
+      ) : accounts.length === 0 ? (
+        <div className="state-block"><p>No accounts found.</p></div>
+      ) : (
+        <>
+          <div className="admin-table-wrap">
+            <table className="admin-table">
+              <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Created</th><th>Actions</th></tr></thead>
+              <tbody>
+                {accounts.map((account) => (
+                  <tr key={account.uid} data-testid={`admin-row-${account.email}`}>
+                    <td>{account.name}</td>
+                    <td>{account.email}</td>
+                    <td>{account.role}</td>
+                    <td><span className={`status-badge ${account.active ? 'status-good' : 'status-warning'}`}>{account.active ? 'active' : 'disabled'}</span></td>
+                    <td>{formatDate(account.createdAt)}</td>
+                    <td className="table-actions">
+                      <button className="button" onClick={() => { setEditing(account); setCreating(false); setFields({ name: account.name, email: account.email, role: account.role === 'superadmin' ? 'superadmin' : 'admin' }) }}>Edit</button>
+                      <button className="button" onClick={() => setPendingStatus(account)}>{account.active ? 'Disable' : 'Enable'}</button>
+                      <button className="button" data-testid="reset-password-btn" onClick={() => setPendingReset(account)}>Reset password</button>
+                      <button className="button" onClick={() => setPendingDelete(account)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {nextCursor && <button className="button" onClick={() => void load(nextCursor)}>Next page</button>}
+        </>
+      )}
     </section>
-    {editing && <section className="panel confirmation-dialog"><h3>Edit basic information</h3><form className="admin-form" onSubmit={(event) => void save(event)}><label>Name<input value={fields.name} onChange={(event) => setFields({ ...fields, name: event.target.value })} required /></label><label>Username<input value={fields.username} onChange={(event) => setFields({ ...fields, username: event.target.value })} required /></label><label>Email<input value={editing.email} readOnly /></label><div className="form-actions"><button className="button primary" disabled={busy === 'save'}>Save changes</button><button type="button" className="button" onClick={() => setEditing(null)}>Cancel</button></div></form></section>}
-    {pendingAction && <div className="confirmation-backdrop"><section className="confirmation-dialog" data-testid="reset-confirm-dialog" role="dialog" aria-modal="true" aria-labelledby="account-action-title"><h3 id="account-action-title">{pendingAction.type === 'status' ? `${pendingAction.account.status === 'disabled' ? 'Enable' : 'Disable'} account?` : 'Send password reset email?'}</h3><p>{pendingAction.type === 'status' ? `This will ${pendingAction.account.status === 'disabled' ? 'allow' : 'prevent'} the patient from signing in through the mobile app.` : `Recovery instructions will be sent to ${pendingAction.account.email || 'the account email'}. No password will be displayed.`}</p><div className="form-actions"><button className="button primary" data-testid={pendingAction.type === 'reset' ? 'reset-confirm-btn' : undefined} disabled={busy !== ''} onClick={() => { const action = pendingAction; setPendingAction(null); void (action.type === 'status' ? toggle(action.account) : reset(action.account)) }}>{pendingAction.type === 'status' ? 'Confirm' : 'Confirm'}</button><button className="button" data-testid={pendingAction.type === 'reset' ? 'reset-cancel-btn' : undefined} disabled={busy !== ''} onClick={() => setPendingAction(null)}>Cancel</button></div></section></div>}
+    {(creating || editing) && <section className="panel confirmation-dialog"><h3>{editing ? 'Edit admin account' : 'Create admin account'}</h3><form className="admin-form" onSubmit={(event) => void (editing ? saveEdit(event) : saveCreate(event))}><label>Name<input value={fields.name} onChange={(event) => setFields({ ...fields, name: event.target.value })} required /></label><label>Email<input type="email" value={fields.email} onChange={(event) => setFields({ ...fields, email: event.target.value })} required /></label><label>Role<select value={fields.role} onChange={(event) => setFields({ ...fields, role: event.target.value as 'admin' | 'superadmin' })}><option value="admin">Admin</option><option value="superadmin">Superadmin</option></select></label><div className="form-actions"><button className="button primary" disabled={busy !== ''}>{editing ? 'Save changes' : 'Create admin'}</button><button type="button" className="button" onClick={() => { setCreating(false); setEditing(null) }}>Cancel</button></div></form></section>}
+    {(pendingStatus || pendingDelete || pendingReset) && <div className="confirmation-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true"><h3>{pendingStatus ? `${pendingStatus.active ? 'Disable' : 'Enable'} admin account?` : pendingDelete ? 'Delete admin account?' : 'Send password reset email?'}</h3><p>{pendingStatus ? `This will ${pendingStatus.active ? 'prevent' : 'allow'} the administrator from signing in.` : pendingDelete ? `Delete the administrator profile for ${pendingDelete.email}?` : `Recovery instructions will be sent to ${pendingReset?.email}. No password will be displayed.`}</p><div className="form-actions"><button className="button primary" data-testid="admin-confirm-btn" disabled={busy !== ''} onClick={() => void (pendingStatus ? confirmStatus() : pendingDelete ? confirmDelete() : confirmReset())}>Confirm</button><button className="button" data-testid="admin-cancel-btn" onClick={() => { setPendingStatus(null); setPendingDelete(null); setPendingReset(null) }}>Cancel</button></div></section></div>}
   </div>
 }
 

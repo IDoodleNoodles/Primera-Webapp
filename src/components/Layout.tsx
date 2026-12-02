@@ -15,7 +15,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="brand"><span className="brand-mark">P</span> Primera Admin</div>
           <nav className="nav">
             <NavLink to="/admin" end className={baseLinkClass}>Overview</NavLink>
-            <NavLink to="/admin/accounts" className={baseLinkClass} aria-label="Admin accounts">Patient accounts</NavLink>
+            <NavLink to="/admin/accounts" className={baseLinkClass} aria-label="Admin accounts">Manage admin accounts</NavLink>
             <NavLink to="/admin/audit" className={baseLinkClass} aria-label="Audit log">Audit log</NavLink>
           </nav>
         </div>

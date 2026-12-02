@@ -57,6 +57,7 @@ service cloud.firestore {
         && request.resource.data.timestamp == request.time
         && request.resource.data.action in [
           'login', 'logout', 'list_view', 'search_view', 'edit', 'status_change',
+          'create', 'delete',
           'PASSWORD_RESET_ISSUED', 'password_reset', 'csv_export', 'unauthorized_access'
         ]
         && request.resource.data.actorEmail is string
@@ -67,8 +68,8 @@ service cloud.firestore {
     }
 
     match /admins/{adminId} {
-      allow read: if isSignedIn() && request.auth.uid == adminId;
-      allow write: if false;
+      allow read: if isSignedIn() && (request.auth.uid == adminId || isAdmin());
+      allow create, update, delete: if false;
     }
 
     match /accountSummaries/{userId} {

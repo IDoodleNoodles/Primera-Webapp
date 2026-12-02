@@ -21,8 +21,14 @@ beforeEach(async () => {
   await testEnv.withSecurityRulesDisabled(async (context) => {
     const firestore = context.firestore()
     await Promise.all([
-      setDoc(doc(firestore, 'admins', admin.uid), { active: true }),
-      setDoc(doc(firestore, 'admins', nonAdmin.uid), { active: false }),
+      setDoc(doc(firestore, 'admins', admin.uid), {
+        name: 'Admin One', email: 'admin@example.com', role: 'superadmin',
+        active: true, createdAt: new Date(), lastActive: new Date(),
+      }),
+      setDoc(doc(firestore, 'admins', nonAdmin.uid), {
+        name: 'Visitor', email: 'visitor@example.com', role: 'admin',
+        active: false, createdAt: new Date(), lastActive: new Date(),
+      }),
       setDoc(doc(firestore, 'accountSummaries', patient.uid), {
         name: 'Patient One', username: 'patient-one', email: 'patient@example.com',
         status: 'active', createdAt: new Date(), lastActive: new Date(),
@@ -58,6 +64,18 @@ function validAudit() {
 }
 
 describe('Firestore rules', () => {
+  it('allows active admins to read profiles but reserves profile writes for trusted code', async () => {
+    const firestore = firestoreFor(admin.uid)
+    await assertSucceeds(getDoc(doc(firestore, 'admins', nonAdmin.uid)))
+    await assertFails(updateDoc(doc(firestore, 'admins', nonAdmin.uid), { active: true, role: 'admin' }))
+    await assertFails(setDoc(doc(firestore, 'admins', 'new-admin'), {
+      name: 'New Admin', email: 'new-admin@example.com', role: 'admin',
+      active: true, createdAt: new Date(), lastActive: new Date(),
+    }))
+    await assertFails(deleteDoc(doc(firestore, 'admins', admin.uid)))
+    await assertFails(deleteDoc(doc(firestore, 'admins', nonAdmin.uid)))
+  })
+
   it('allows active admins to read and update only allowed account summary fields', async () => {
     const firestore = firestoreFor(admin.uid)
     await assertSucceeds(getDoc(doc(firestore, 'accountSummaries', patient.uid)))

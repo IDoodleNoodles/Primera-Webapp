@@ -28,7 +28,7 @@ export function LandingPage() {
         <div className="landing-intro">
           <p className="eyebrow">Primera Admin Portal</p>
           <h1>Account operations with privacy by default</h1>
-          <p className="muted">Manage patient basic account information and activity status. Clinical and maternal health data is not available in this portal.</p>
+          <p className="muted">Manage administrator accounts, access status, and administrative audit activity.</p>
         </div>
         <div className="landing-card">
           <p className="eyebrow">Administrator sign in</p>
