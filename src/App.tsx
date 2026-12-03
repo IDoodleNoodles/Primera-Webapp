@@ -4,6 +4,8 @@ import { AppShell } from './components/Layout'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { LandingPage } from './pages/LandingPage'
 import { AdminPage } from './pages/AdminPage'
+import { UserManagementPage } from './pages/UserManagementPage'
+import { DeletionQueuePage } from './pages/DeletionQueuePage'
 
 function AppRoutes() {
   const { user } = useAuth()
@@ -14,12 +16,14 @@ function AppRoutes() {
       <Route
         path="/admin/*"
         element={
-          <ProtectedRoute allowedRoles={['admin']}>
+          <ProtectedRoute allowedRoles={['admin', 'superadmin']}>
             <AppShell>
               <Routes>
                 <Route index element={<AdminPage section="overview" />} />
-                <Route path="accounts" element={<AdminPage section="accounts" />} />
-                <Route path="audit" element={<AdminPage section="audit" />} />
+                <Route path="accounts" element={<ProtectedRoute allowedRoles={['superadmin']}><AdminPage section="accounts" /></ProtectedRoute>} />
+                <Route path="users" element={<ProtectedRoute allowedRoles={['admin']}><UserManagementPage /></ProtectedRoute>} />
+                <Route path="deletions" element={<ProtectedRoute allowedRoles={['superadmin']}><DeletionQueuePage /></ProtectedRoute>} />
+                <Route path="audit" element={<ProtectedRoute allowedRoles={['admin', 'superadmin']}><AdminPage section="audit" /></ProtectedRoute>} />
                 <Route path="*" element={<Navigate to="/admin" replace />} />
               </Routes>
             </AppShell>

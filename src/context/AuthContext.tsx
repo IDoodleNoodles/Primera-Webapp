@@ -4,7 +4,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebas
 import { doc, getDoc } from 'firebase/firestore'
 import { auth, db, firebaseConfigured } from '../firebase'
 import { recordLogin, recordLogout, recordUnauthorizedAccess } from '../services/portalService'
-import type { UserSession } from '../types'
+import type { Role, UserSession } from '../types'
 
 type ErrorWithCode = { code?: unknown }
 
@@ -70,11 +70,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(firebaseConfigured)
   const [error, setError] = useState<string | null>(null)
 
-  const checkAdminAccess = useCallback(async () => {
-    if (!auth?.currentUser || !db) return
+  const checkAdminAccess = useCallback(async (): Promise<Role> => {
+    if (!auth?.currentUser || !db) throw new AdminCheckError('Admin session is unavailable', 'admin-session-unavailable')
     const adminDocument = await getDoc(doc(db, 'admins', auth.currentUser.uid))
     if (!adminDocument.exists()) throw new AdminCheckError('Admin profile not found', 'admin-profile-not-found')
     if (adminDocument.data().active !== true) throw new AdminCheckError('Admin account is inactive', 'admin-account-inactive')
+    const role = adminDocument.data().role
+    if (role !== 'admin' && role !== 'superadmin') throw new AdminCheckError('Admin profile has an invalid role', 'admin-profile-invalid-role')
+    return role
   }, [])
 
   const verifyAdmin = useCallback(async () => {
@@ -104,13 +107,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       setError(null)
       try {
-        await checkAdminAccess()
+        const role = await checkAdminAccess()
         await recordLogin()
         setUser({
           uid: firebaseUser.uid,
           name: firebaseUser.displayName ?? firebaseUser.email ?? 'Administrator',
           email: firebaseUser.email ?? '',
-          role: 'admin',
+          role,
         })
       } catch (authError) {
         if (isAdminCheckError(authError)) await recordUnauthorizedAccess().catch(() => undefined)

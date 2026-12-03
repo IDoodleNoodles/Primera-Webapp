@@ -1,8 +1,6 @@
 import {
   collection,
   doc,
-  endAt,
-  getCountFromServer,
   getDocs,
   getDoc,
   limit,
@@ -10,31 +8,35 @@ import {
   query,
   serverTimestamp,
   startAfter,
-  updateDoc,
   where,
   addDoc,
   type DocumentData,
   type QueryDocumentSnapshot,
 } from 'firebase/firestore'
 import { sendPasswordResetEmail } from 'firebase/auth'
-import { auth, db, firebaseConfigured } from '../firebase'
-import type { AuditLog, PatientAccount } from '../types'
+import { httpsCallable } from 'firebase/functions'
+import { auth, db, firebaseConfigured, functions } from '../firebase'
+import type { AccountDeletionRequest, AdminAccount, AuditLog, UserAccount } from '../types'
 
 export type AdminDashboard = {
-  totalPatientAccounts: number
-  activePatientAccounts: number
-  disabledPatientAccounts: number
+  totalAdminAccounts: number
+  activeAdminAccounts: number
+  disabledAdminAccounts: number
   recentAuditLogs: AuditLog[]
 }
 
-export type AccountCursor = {
-  name: QueryDocumentSnapshot<DocumentData> | null
-  email: QueryDocumentSnapshot<DocumentData> | null
+export type AccountCursor = { name: QueryDocumentSnapshot<DocumentData> | null }
+
+export type UserAccountCursor = { name: QueryDocumentSnapshot<DocumentData> | null }
+
+export type AdminAccountPage = {
+  accounts: AdminAccount[]
+  nextCursor: AccountCursor | null
 }
 
-export type PatientAccountPage = {
-  accounts: PatientAccount[]
-  nextCursor: AccountCursor | null
+export type UserAccountPage = {
+  accounts: UserAccount[]
+  nextCursor: UserAccountCursor | null
 }
 
 function requireFirebase() {
@@ -42,36 +44,69 @@ function requireFirebase() {
   return { firestore: db, firebaseAuth: auth, currentUser: auth.currentUser }
 }
 
+function requireAdminManagement() {
+  const firebase = requireFirebase()
+  if (!functions) throw new Error('Firebase Functions is not configured.')
+  return { ...firebase, callableFunctions: functions }
+}
+
+async function manageAdminAccount<TResult = void>(data: Record<string, unknown>): Promise<TResult> {
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<Record<string, unknown>, TResult>(callableFunctions, 'manageAdminAccount')
+  const response = await call(data)
+  return response.data
+}
+
+async function manageUserAccount<TResult = void>(data: Record<string, unknown>): Promise<TResult> {
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<Record<string, unknown>, TResult>(callableFunctions, 'manageUserAccount')
+  const response = await call(data)
+  return response.data
+}
+
 function toDateString(value: unknown) {
   if (value && typeof value === 'object' && 'toDate' in value && typeof value.toDate === 'function') return value.toDate().toISOString()
   return typeof value === 'string' ? value : ''
 }
 
-function toAccount(snapshot: QueryDocumentSnapshot<DocumentData>): PatientAccount {
+function toAdminAccount(snapshot: QueryDocumentSnapshot<DocumentData>): AdminAccount {
+  const data = snapshot.data()
+  return {
+    uid: snapshot.id,
+    name: String(data.name ?? ''),
+    email: String(data.email ?? ''),
+    role: data.role === 'superadmin' ? 'superadmin' : 'admin',
+    active: data.active === true,
+    createdAt: toDateString(data.createdAt),
+    lastActive: toDateString(data.lastActive),
+  }
+}
+
+function toUserAccount(snapshot: QueryDocumentSnapshot<DocumentData>): UserAccount {
   const data = snapshot.data()
   return {
     uid: snapshot.id,
     name: String(data.name ?? ''),
     username: String(data.username ?? ''),
     email: String(data.email ?? ''),
-    status: String(data.status ?? ''),
+    status: data.status === 'disabled' ? 'disabled' : 'active',
     createdAt: toDateString(data.createdAt),
     lastActive: toDateString(data.lastActive),
   }
 }
 
-function toAuditLog(snapshot: QueryDocumentSnapshot<DocumentData>): AuditLog {
+function toDeletionRequest(snapshot: QueryDocumentSnapshot<DocumentData>): AccountDeletionRequest {
   const data = snapshot.data()
+  const deleteAfter = toDateString(data.deleteAfter)
   return {
-    id: snapshot.id,
-    actorUid: String(data.actorUid ?? ''),
-    actorEmail: String(data.actorEmail ?? ''),
-    action: String(data.action ?? ''),
-    targetId: String(data.targetId ?? ''),
-    targetType: String(data.targetType ?? ''),
-    timestamp: toDateString(data.timestamp),
-    result: String(data.result ?? ''),
-    details: String(data.details ?? ''),
+    uid: String(data.targetUid ?? ''),
+    type: data.accountType === 'admin' ? 'admin' : 'user',
+    name: String(data.targetName ?? ''),
+    email: String(data.targetEmail ?? ''),
+    requestedAt: toDateString(data.requestedAt),
+    deleteAfter,
+    eligible: Date.parse(deleteAfter) <= Date.now(),
+    status: data.status === 'finalizing' || data.status === 'cancelling' ? data.status : 'pending',
   }
 }
 
@@ -102,84 +137,174 @@ export async function recordUnauthorizedAccess() {
 }
 
 export async function fetchAdminDashboard(): Promise<AdminDashboard> {
-  const { firestore } = requireFirebase()
-  const [total, active, disabled, recent] = await Promise.all([
-    getCountFromServer(collection(firestore, 'accountSummaries')),
-    getCountFromServer(query(collection(firestore, 'accountSummaries'), where('status', '==', 'active'))),
-    getCountFromServer(query(collection(firestore, 'accountSummaries'), where('status', '==', 'disabled'))),
-    getDocs(query(collection(firestore, 'auditLogs'), orderBy('timestamp', 'desc'), limit(10))),
-  ])
-  return {
-    totalPatientAccounts: total.data().count,
-    activePatientAccounts: active.data().count,
-    disabledPatientAccounts: disabled.data().count,
-    recentAuditLogs: recent.docs.map(toAuditLog),
-  }
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<Record<string, never>, AdminDashboard>(callableFunctions, 'getAdminDashboard')
+  return (await call({})).data
 }
 
-export async function fetchPatientAccounts(search = '', cursor: AccountCursor | null = null): Promise<PatientAccountPage> {
+export async function fetchAdminAccounts(search = '', cursor: AccountCursor | null = null): Promise<AdminAccountPage> {
   const { firestore } = requireFirebase()
   const normalized = search.trim().toLowerCase()
-  const buildQuery = (field: 'nameLower' | 'emailLower', previous: QueryDocumentSnapshot<DocumentData> | null) => {
-    const constraints = normalized
-      ? [orderBy(field), where(field, '>=', normalized), endAt(`${normalized}\uf8ff`)]
-      : [orderBy('nameLower')]
-    return query(collection(firestore, 'accountSummaries'), ...constraints, ...(previous ? [startAfter(previous)] : []), limit(20))
-  }
-  const [nameResults, emailResults] = normalized
-    ? await Promise.all([getDocs(buildQuery('nameLower', cursor?.name ?? null)), getDocs(buildQuery('emailLower', cursor?.email ?? null))])
-    : [await getDocs(buildQuery('nameLower', cursor?.name ?? null)), null]
-  const documents = [...nameResults.docs, ...(emailResults?.docs ?? [])]
-  const unique = new Map(documents.map((snapshot) => [snapshot.id, snapshot]))
-  await writeAudit(normalized ? 'search_view' : 'list_view', normalized || 'account-list', 'accountSummaries', 'success', normalized)
+  const summaries = normalized
+    ? await getDocs(query(collection(firestore, 'admins'), orderBy('name'), limit(500)))
+    : await getDocs(query(
+        collection(firestore, 'admins'),
+        orderBy('name'),
+        ...(cursor?.name ? [startAfter(cursor.name)] : []),
+        limit(20),
+      ))
+  const documents = normalized
+    ? summaries.docs.filter((snapshot) => {
+        const data = snapshot.data()
+        return [data.name, data.email, data.role]
+          .some((value) => String(value ?? '').toLowerCase().includes(normalized))
+      })
+    : summaries.docs
+  await writeAudit(normalized ? 'search_view' : 'list_view', normalized || 'admin-list', 'admins', 'success', normalized)
+  const deletionRequests = await fetchDeletionRequests('admin')
+  const dueByUid = new Map(deletionRequests.map((item) => [item.uid, item]))
   return {
-    accounts: [...unique.values()].slice(0, 20).map(toAccount),
+    accounts: documents.slice(0, 20).map((snapshot) => ({
+      ...toAdminAccount(snapshot),
+      deletionDueAt: dueByUid.get(snapshot.id)?.deleteAfter,
+      deletionEligible: dueByUid.get(snapshot.id)?.eligible,
+      deletionStatus: dueByUid.get(snapshot.id)?.status,
+    })),
     nextCursor: normalized
-      ? { name: nameResults.docs.at(-1) ?? null, email: emailResults?.docs.at(-1) ?? null }
-      : { name: nameResults.docs.at(-1) ?? null, email: null },
+      ? null
+      : { name: summaries.docs.at(-1) ?? null },
   }
 }
 
-export async function updatePatientAccount(uid: string, fields: { name: string; username: string }) {
+export async function fetchUserAccounts(search = '', cursor: UserAccountCursor | null = null): Promise<UserAccountPage> {
   const { firestore } = requireFirebase()
-  const before = await getDoc(doc(firestore, 'accountSummaries', uid))
-  if (!before.exists()) throw new Error('Account summary not found.')
-  const name = fields.name.trim()
-  const username = fields.username.trim()
-  await updateDoc(doc(firestore, 'accountSummaries', uid), { name, username, nameLower: name.toLowerCase() })
-  await writeAudit('edit', uid, 'accountSummary', 'success', JSON.stringify({
-    name: { old: before.data().name ?? '', new: name },
-    username: { old: before.data().username ?? '', new: username },
-  }))
+  const normalized = search.trim().toLowerCase()
+  const summaries = normalized
+    ? await getDocs(query(collection(firestore, 'accountSummaries'), orderBy('name'), limit(500)))
+    : await getDocs(query(
+        collection(firestore, 'accountSummaries'),
+        orderBy('name'),
+        ...(cursor?.name ? [startAfter(cursor.name)] : []),
+        limit(20),
+      ))
+  const documents = normalized
+    ? summaries.docs.filter((snapshot) => {
+        const data = snapshot.data()
+        return [data.name, data.email, data.username]
+          .some((value) => String(value ?? '').toLowerCase().includes(normalized))
+      })
+    : summaries.docs
+  await writeAudit(normalized ? 'search_view' : 'list_view', normalized || 'user-list', 'users', 'success', normalized)
+  const deletionRequests = await fetchDeletionRequests('user')
+  const dueByUid = new Map(deletionRequests.map((item) => [item.uid, item]))
+  return {
+    accounts: documents.slice(0, 20).map((snapshot) => ({
+      ...toUserAccount(snapshot),
+      deletionDueAt: dueByUid.get(snapshot.id)?.deleteAfter,
+      deletionEligible: dueByUid.get(snapshot.id)?.eligible,
+      deletionStatus: dueByUid.get(snapshot.id)?.status,
+    })),
+    nextCursor: normalized ? null : { name: summaries.docs.at(-1) ?? null },
+  }
 }
 
-export async function setPatientAccountStatus(uid: string, status: 'active' | 'disabled') {
+export async function fetchDeletionRequests(type: 'admin' | 'user'): Promise<AccountDeletionRequest[]> {
   const { firestore } = requireFirebase()
-  const before = await getDoc(doc(firestore, 'accountSummaries', uid))
-  if (!before.exists()) throw new Error('Account summary not found.')
-  await updateDoc(doc(firestore, 'accountSummaries', uid), { status })
-  await writeAudit('status_change', uid, 'accountSummary', 'success', JSON.stringify({
-    old: before.data().status ?? '',
-    new: status,
-  }))
+  const snapshots = await getDocs(query(
+    collection(firestore, 'accountDeletionRequests'),
+    where('accountType', '==', type),
+  ))
+  return snapshots.docs
+    .map(toDeletionRequest)
+    .sort((a, b) => a.deleteAfter.localeCompare(b.deleteAfter))
 }
 
-export async function resetPatientPassword(uid: string) {
+export async function createAdminAccount(fields: { name: string; email: string; role: 'admin' | 'superadmin' }) {
+  const result = await manageAdminAccount<{ uid: string }>({
+    action: 'create',
+    name: fields.name.trim(),
+    email: fields.email.trim().toLowerCase(),
+    role: fields.role,
+  })
+  return result.uid
+}
+
+export async function updateAdminAccount(uid: string, fields: { name: string; email: string; role: 'admin' | 'superadmin' }) {
+  await manageAdminAccount({
+    action: 'update',
+    uid,
+    name: fields.name.trim(),
+    email: fields.email.trim().toLowerCase(),
+    role: fields.role,
+  })
+}
+
+export async function requestAdminAccountDeletion(uid: string) {
+  await manageAdminAccount({ action: 'requestDeletion', uid })
+}
+
+export async function cancelAdminAccountDeletion(uid: string) {
+  await manageAdminAccount({ action: 'cancelDeletion', uid })
+}
+
+export async function finalizeAdminAccountDeletion(uid: string) {
+  await manageAdminAccount({ action: 'finalizeDeletion', uid })
+}
+
+export async function setAdminAccountStatus(uid: string, active: boolean) {
+  await manageAdminAccount({ action: 'setStatus', uid, active })
+}
+
+export async function resetAdminPassword(uid: string) {
   const { firestore, firebaseAuth } = requireFirebase()
-  const summary = await getDoc(doc(firestore, 'accountSummaries', uid))
-  if (!summary.exists()) throw new Error('Account summary not found.')
-  const email = String(summary.data().email ?? '')
-  if (!email) throw new Error('The account has no email address.')
+  const admin = await getDoc(doc(firestore, 'admins', uid))
+  if (!admin.exists()) throw new Error('Admin account not found.')
+  const email = String(admin.data().email ?? '')
+  if (!email) throw new Error('The administrator account has no email address.')
   await sendPasswordResetEmail(firebaseAuth, email)
   await writeAudit('PASSWORD_RESET_ISSUED', uid, 'adminAccount', 'success', JSON.stringify({ targetEmail: email }))
 }
 
+export async function updateUserAccount(uid: string, fields: { name: string; username: string }) {
+  await manageUserAccount({
+    action: 'update',
+    uid,
+    name: fields.name.trim(),
+    username: fields.username.trim(),
+  })
+}
+
+export async function setUserAccountStatus(uid: string, active: boolean) {
+  await manageUserAccount({ action: 'setStatus', uid, active })
+}
+
+export async function requestUserAccountDeletion(uid: string) {
+  await manageUserAccount({ action: 'requestDeletion', uid })
+}
+
+export async function cancelUserAccountDeletion(uid: string) {
+  await manageUserAccount({ action: 'cancelDeletion', uid })
+}
+
+export async function finalizeUserAccountDeletion(uid: string) {
+  await manageUserAccount({ action: 'finalizeDeletion', uid })
+}
+
+export async function resetUserPassword(uid: string) {
+  const { firestore, firebaseAuth } = requireFirebase()
+  const user = await getDoc(doc(firestore, 'accountSummaries', uid))
+  if (!user.exists()) throw new Error('User account not found.')
+  const email = String(user.data().email ?? '')
+  if (!email) throw new Error('The user account has no email address.')
+  await sendPasswordResetEmail(firebaseAuth, email)
+  await writeAudit('PASSWORD_RESET_ISSUED', uid, 'userAccount', 'success', JSON.stringify({ targetEmail: email }))
+}
+
 export async function fetchAuditLogs(filter = ''): Promise<AuditLog[]> {
-  const { firestore } = requireFirebase()
-  const snapshots = await getDocs(query(collection(firestore, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100)))
   const normalized = filter.trim().toLowerCase()
-  const logs = snapshots.docs.map(toAuditLog).filter((log) => !normalized
-    || `${log.action} ${log.targetId} ${log.targetType} ${log.result}`.toLowerCase().includes(normalized))
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<{ filter: string }, AuditLog[]>(callableFunctions, 'getAdminAuditLogs')
+  const logs = (await call({ filter: normalized })).data
   await writeAudit(normalized ? 'search_view' : 'list_view', normalized || 'audit-list', 'auditLogs', 'success', normalized)
   return logs
 }

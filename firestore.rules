@@ -6,9 +6,23 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isActiveAdmin() {
       return isSignedIn()
         && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.active == true;
+    }
+
+    function isAdmin() {
+      return isActiveAdmin();
+    }
+
+    function isUserManager() {
+      return isActiveAdmin()
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    function isSuperadmin() {
+      return isActiveAdmin()
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'superadmin';
     }
 
     function isOwner(userId) {
@@ -57,6 +71,7 @@ service cloud.firestore {
         && request.resource.data.timestamp == request.time
         && request.resource.data.action in [
           'login', 'logout', 'list_view', 'search_view', 'edit', 'status_change',
+          'create', 'delete', 'deletion_requested', 'deletion_cancelled', 'deletion_finalized',
           'PASSWORD_RESET_ISSUED', 'password_reset', 'csv_export', 'unauthorized_access'
         ]
         && request.resource.data.actorEmail is string
@@ -67,20 +82,25 @@ service cloud.firestore {
     }
 
     match /admins/{adminId} {
-      allow read: if isSignedIn() && request.auth.uid == adminId;
-      allow write: if false;
+      allow read: if (isSignedIn() && request.auth.uid == adminId) || isSuperadmin();
+      allow create, update, delete: if false;
     }
 
     match /accountSummaries/{userId} {
-      allow read: if isAdmin() || isOwner(userId);
+      allow read: if isUserManager() || isOwner(userId);
       allow create: if isOwner(userId) && validSummary();
       allow update: if isOwner(userId) && validSummary()
-        || isAdmin()
+        || isUserManager()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name', 'username', 'status', 'nameLower'
-          ])
-          && request.resource.data.status in ['active', 'disabled'];
+            'name', 'username', 'nameLower'
+          ]);
       allow delete: if false;
+    }
+
+    match /accountDeletionRequests/{requestId} {
+      allow read: if (isUserManager() && resource.data.accountType == 'user')
+        || (isSuperadmin() && resource.data.accountType in ['admin', 'user']);
+      allow create, update, delete: if false;
     }
 
     match /users/{userId} {
@@ -119,7 +139,7 @@ service cloud.firestore {
     }
 
     match /auditLogs/{logId} {
-      allow read: if isAdmin();
+      allow read: if isSuperadmin();
       allow create: if validAudit();
       allow update, delete: if false;
     }
