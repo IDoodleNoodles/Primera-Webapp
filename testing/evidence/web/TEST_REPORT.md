@@ -74,4 +74,4 @@ No audio or speech-to-text implementation or test cases are present in this web 
 - The local Functions emulator ran under the installed Node.js 26 runtime because Node.js 22 was not installed; the configured production runtime is Node.js 22.
 - The performance/reliability evidence case and its deployed-portal security check were not run. The performance case now has a longer per-test timeout for its repeated navigation checks.
 - Search scans at most 500 admin profiles; larger deployments need a search index or backend search to guarantee complete substring results.
-- `admin` and `superadmin` are currently profile values, not separate permission levels. All active admins can call the lifecycle function; define a role policy before treating `superadmin` as a security boundary.
+- `admin` and `superadmin` have separate permissions. Both can view the overview and audit metadata, while only superadmins receive audit details; admin lifecycle and user-deletion finalization remain superadmin-only.

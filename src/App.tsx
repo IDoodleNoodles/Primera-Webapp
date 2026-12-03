@@ -19,12 +19,12 @@ function AppRoutes() {
           <ProtectedRoute allowedRoles={['admin', 'superadmin']}>
             <AppShell>
               <Routes>
-                <Route index element={user?.role === 'superadmin' ? <AdminPage section="overview" /> : <Navigate to="/admin/users" replace />} />
+                <Route index element={<AdminPage section="overview" />} />
                 <Route path="accounts" element={<ProtectedRoute allowedRoles={['superadmin']}><AdminPage section="accounts" /></ProtectedRoute>} />
                 <Route path="users" element={<ProtectedRoute allowedRoles={['admin']}><UserManagementPage /></ProtectedRoute>} />
                 <Route path="deletions" element={<ProtectedRoute allowedRoles={['superadmin']}><DeletionQueuePage /></ProtectedRoute>} />
-                <Route path="audit" element={<ProtectedRoute allowedRoles={['superadmin']}><AdminPage section="audit" /></ProtectedRoute>} />
-                <Route path="*" element={<Navigate to={user?.role === 'superadmin' ? '/admin' : '/admin/users'} replace />} />
+                <Route path="audit" element={<ProtectedRoute allowedRoles={['admin', 'superadmin']}><AdminPage section="audit" /></ProtectedRoute>} />
+                <Route path="*" element={<Navigate to="/admin" replace />} />
               </Routes>
             </AppShell>
           </ProtectedRoute>

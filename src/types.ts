@@ -53,5 +53,5 @@ export type AuditLog = {
   targetType: string
   timestamp: string
   result: string
-  details: string
+  details?: string
 }

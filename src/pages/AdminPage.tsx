@@ -25,10 +25,18 @@ function formatDate(value: string) {
   return Number.isNaN(date.valueOf()) ? 'Not available' : date.toLocaleString()
 }
 
-function downloadCsv(logs: AuditLog[]) {
+function downloadCsv(logs: AuditLog[], includeDetails: boolean) {
+  const headers = ['Actor', 'Action', 'Target', 'When', 'Result', ...(includeDetails ? ['Details'] : [])]
   const rows = [
-    ['Actor', 'Action', 'Target', 'When', 'Result'],
-    ...logs.map((log) => [log.actorEmail, log.action, `${log.targetType}:${log.targetId}`, formatDate(log.timestamp), log.result]),
+    headers,
+    ...logs.map((log) => [
+      log.actorEmail,
+      log.action,
+      `${log.targetType}:${log.targetId}`,
+      formatDate(log.timestamp),
+      log.result,
+      ...(includeDetails ? [log.details ?? ''] : []),
+    ]),
   ]
   const csv = rows.map((row) => row.map((value) => `"${value.replaceAll('"', '""')}"`).join(',')).join('\n')
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }))
@@ -43,10 +51,10 @@ function ErrorState({ message, retry }: { message: string; retry: () => void }) 
   return <section className="panel state-block state-error"><p>{message}</p><button className="button primary" onClick={retry}>Retry</button></section>
 }
 
-function Overview({ dashboard }: { dashboard: AdminDashboard }) {
+function Overview({ dashboard, showDetails }: { dashboard: AdminDashboard; showDetails: boolean }) {
   return (
     <div className="page">
-      <header className="page-header"><div><p className="eyebrow">Admin portal</p><h2>Account overview</h2></div><Link className="button primary" to="/admin/accounts">Manage admin accounts</Link></header>
+      <header className="page-header"><div><p className="eyebrow">Admin portal</p><h2>Account overview</h2></div><Link className="button primary" to={showDetails ? '/admin/accounts' : '/admin/users'}>{showDetails ? 'Manage admin accounts' : 'Manage user accounts'}</Link></header>
       <section className="metric-grid" aria-label="Account summary">
         <article className="metric-card"><span>Total admin accounts</span><strong>{dashboard.totalAdminAccounts}</strong><small>Administrator profiles</small></article>
         <article className="metric-card"><span>Active admins</span><strong>{dashboard.activeAdminAccounts}</strong><small>Currently enabled</small></article>
@@ -54,16 +62,16 @@ function Overview({ dashboard }: { dashboard: AdminDashboard }) {
       </section>
       <section className="panel">
         <div className="panel-heading"><div><p className="eyebrow">Audit log</p><h3>Recent activity</h3></div><Link className="button" to="/admin/audit">View all</Link></div>
-        {dashboard.recentAuditLogs.length === 0 ? <div className="state-block"><p>No activity is available.</p></div> : <AuditTable logs={dashboard.recentAuditLogs} />}
+        {dashboard.recentAuditLogs.length === 0 ? <div className="state-block"><p>No activity is available.</p></div> : <AuditTable logs={dashboard.recentAuditLogs} showDetails={showDetails} />}
       </section>
     </div>
   )
 }
 
-function AuditTable({ logs }: { logs: AuditLog[] }) {
-  return <div className="admin-table-wrap" data-testid="audit-log-list"><table className="admin-table"><thead><tr><th>Actor</th><th>Action</th><th>Target</th><th>When</th><th>Result</th></tr></thead><tbody>{logs.map((log) => {
+function AuditTable({ logs, showDetails }: { logs: AuditLog[]; showDetails: boolean }) {
+  return <div className="admin-table-wrap" data-testid="audit-log-list"><table className="admin-table"><thead><tr><th>Actor</th><th>Action</th><th>Target</th><th>When</th><th>Result</th>{showDetails && <th>Details</th>}</tr></thead><tbody>{logs.map((log) => {
     let targetLabel = `${log.targetType}:${log.targetId}`
-    if (log.targetType === 'adminAccount') {
+    if (showDetails && log.details && log.targetType === 'adminAccount') {
       try {
         const details = JSON.parse(log.details) as { targetEmail?: string }
         if (details.targetEmail) targetLabel = details.targetEmail
@@ -71,7 +79,7 @@ function AuditTable({ logs }: { logs: AuditLog[] }) {
         targetLabel = log.targetId
       }
     }
-    return <tr key={log.id} data-testid="audit-entry"><td>{log.actorEmail}</td><td>{log.action}</td><td>{targetLabel}</td><td>{formatDate(log.timestamp)}</td><td>{log.result}</td></tr>
+    return <tr key={log.id} data-testid="audit-entry"><td>{log.actorEmail}</td><td>{log.action}</td><td>{targetLabel}</td><td>{formatDate(log.timestamp)}</td><td>{log.result}</td>{showDetails && <td>{log.details || '—'}</td>}</tr>
   })}</tbody></table></div>
 }
 
@@ -242,6 +250,8 @@ function Audit() {
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
+  const { user } = useAuth()
+  const showDetails = user?.role === 'superadmin'
 
   const load = useCallback(async () => {
     setLoading(true); setError('')
@@ -256,17 +266,18 @@ function Audit() {
   }, [load])
 
   async function exportLogs() {
-    try { await recordAuditExport(filter, logs.length); downloadCsv(logs) }
+    try { await recordAuditExport(filter, logs.length); downloadCsv(logs, showDetails) }
     catch (exportError) { setError(exportError instanceof Error ? exportError.message : 'Unable to record the export.') }
   }
 
-  return <div className="page"><header className="page-header"><div><p className="eyebrow">Auditability</p><h2>Audit log</h2></div><button className="button primary" disabled={!logs.length} onClick={() => void exportLogs()}>Export CSV</button></header><section className="panel"><label>Filter<input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter action or target" /></label>{loading ? <div className="state-block"><p>Loading audit logs...</p></div> : error ? <ErrorState message={error} retry={() => void load()} /> : logs.length === 0 ? <div className="state-block"><p>No audit activity is available.</p></div> : <AuditTable logs={logs} />}</section></div>
+  return <div className="page"><header className="page-header"><div><p className="eyebrow">Auditability</p><h2>Audit log</h2></div><button className="button primary" disabled={!logs.length} onClick={() => void exportLogs()}>Export CSV</button></header><section className="panel"><label>Filter<input type="search" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter action or target" /></label>{loading ? <div className="state-block"><p>Loading audit logs...</p></div> : error ? <ErrorState message={error} retry={() => void load()} /> : logs.length === 0 ? <div className="state-block"><p>No audit activity is available.</p></div> : <AuditTable logs={logs} showDetails={showDetails} />}</section></div>
 }
 
 export function AdminPage({ section }: { section: Section }) {
   const [dashboard, setDashboard] = useState<AdminDashboard | null>(null)
   const [error, setError] = useState('')
   const { user } = useAuth()
+  const showDetails = user?.role === 'superadmin'
 
   const loadDashboard = useCallback(async () => {
     try {
@@ -286,5 +297,5 @@ export function AdminPage({ section }: { section: Section }) {
   if (section === 'audit') return <Audit />
   if (error) return <div className="page"><ErrorState message={error} retry={() => void loadDashboard()} /></div>
   if (!dashboard) return <div className="page"><section className="panel state-block"><p>Loading dashboard...</p></section></div>
-  return <Overview dashboard={dashboard} />
+  return <Overview dashboard={dashboard} showDetails={showDetails} />
 }

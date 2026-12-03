@@ -8,13 +8,17 @@ let createdEmail: string | null = null
 
 test.describe.configure({ mode: 'serial' })
 
-async function signIn(page: Page) {
+async function signInAs(page: Page, email: string, password: string) {
   await page.goto('/')
-  await page.getByTestId('login-email').fill(adminEmail as string)
-  await page.getByTestId('login-password').fill(adminPassword as string)
+  await page.getByTestId('login-email').fill(email)
+  await page.getByTestId('login-password').fill(password)
   await page.getByTestId('login-submit').click()
   await expect(page).toHaveURL(/\/admin/)
   await expect(page.getByTestId('logout-btn')).toBeVisible()
+}
+
+async function signIn(page: Page) {
+  await signInAs(page, adminEmail as string, adminPassword as string)
   await page.getByRole('link', { name: 'Admin accounts', exact: true }).click()
   await expect(page.getByTestId('account-search')).toBeVisible()
 }
@@ -160,4 +164,52 @@ test('active admins cannot disable or delete their own account', async ({ page }
   await expect(page.getByRole('alert')).toContainText('You cannot request deletion of your own account.')
   expect((await profileRef.get()).get('active')).toBe(true)
   expect((await auth.getUser(actor.uid)).disabled).toBe(false)
+})
+
+test('admins can view overview and audit logs without details', async ({ page }) => {
+  const { auth, firestore } = getEmulatorAdminServices()
+  const email = `admin-audit-view-${Date.now()}@example.test`
+  const password = 'DisposableAdmin!123'
+  const secretDetail = `superadmin-only-${Date.now()}`
+  const adminUser = await auth.createUser({ email, password, displayName: 'Audit Viewer' })
+  const profileRef = firestore.collection('admins').doc(adminUser.uid)
+  const auditRef = firestore.collection('auditLogs').doc()
+
+  try {
+    await profileRef.set({
+      name: 'Audit Viewer',
+      email,
+      role: 'admin',
+      active: true,
+      createdAt: new Date(),
+      lastActive: new Date(),
+    })
+    await auditRef.set({
+      actorUid: adminUser.uid,
+      actorEmail: email,
+      action: 'test_audit',
+      targetId: 'audit-view-target',
+      targetType: 'test',
+      result: 'success',
+      details: secretDetail,
+      timestamp: new Date(),
+    })
+
+    await signInAs(page, email, password)
+    await expect(page.getByRole('heading', { name: 'Account overview' })).toBeVisible()
+    await page.getByRole('link', { name: 'Audit log' }).click()
+    await expect(page.getByRole('heading', { name: 'Audit log' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Details' })).toHaveCount(0)
+    await expect(page.getByText(secretDetail)).toHaveCount(0)
+
+    await page.getByTestId('logout-btn').click()
+    await signIn(page)
+    await page.getByRole('link', { name: 'Audit log' }).click()
+    await expect(page.getByRole('columnheader', { name: 'Details' })).toBeVisible()
+    await expect(page.getByText(secretDetail)).toBeVisible()
+  } finally {
+    await auditRef.delete()
+    await profileRef.delete()
+    await auth.deleteUser(adminUser.uid)
+  }
 })

@@ -1,1 +1,6 @@
-export { manageAdminAccount, manageUserAccount } from './accountManagement.js'
+export {
+  getAdminAuditLogs,
+  getAdminDashboard,
+  manageAdminAccount,
+  manageUserAccount,
+} from './accountManagement.js'

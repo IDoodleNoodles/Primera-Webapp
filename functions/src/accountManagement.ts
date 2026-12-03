@@ -542,3 +542,54 @@ export const manageUserAccount = onCall(async (request) => {
       throw new HttpsError('invalid-argument', 'Unsupported user lifecycle action.')
   }
 })
+
+function serializeAuditLog(snapshot: FirebaseFirestore.QueryDocumentSnapshot, includeDetails: boolean) {
+  const data = snapshot.data()
+  const timestamp = data.timestamp
+  return {
+    id: snapshot.id,
+    actorUid: String(data.actorUid ?? ''),
+    actorEmail: String(data.actorEmail ?? ''),
+    action: String(data.action ?? ''),
+    targetId: String(data.targetId ?? ''),
+    targetType: String(data.targetType ?? ''),
+    timestamp: timestamp instanceof Timestamp ? timestamp.toDate().toISOString() : '',
+    result: String(data.result ?? ''),
+    ...(includeDetails ? { details: String(data.details ?? '') } : {}),
+  }
+}
+
+export const getAdminDashboard = onCall(async (request) => {
+  const actorUid = request.auth?.uid
+  if (!actorUid) throw new HttpsError('unauthenticated', 'Sign in as an administrator.')
+  const role = await requireActiveAdmin(actorUid)
+
+  const firestore = getFirestore()
+  const [total, active, disabled, recent] = await Promise.all([
+    firestore.collection('admins').count().get(),
+    firestore.collection('admins').where('active', '==', true).count().get(),
+    firestore.collection('admins').where('active', '==', false).count().get(),
+    firestore.collection('auditLogs').orderBy('timestamp', 'desc').limit(10).get(),
+  ])
+  return {
+    totalAdminAccounts: total.data().count,
+    activeAdminAccounts: active.data().count,
+    disabledAdminAccounts: disabled.data().count,
+    recentAuditLogs: recent.docs.map((snapshot) => serializeAuditLog(snapshot, role === 'superadmin')),
+  }
+})
+
+export const getAdminAuditLogs = onCall(async (request) => {
+  const actorUid = request.auth?.uid
+  if (!actorUid) throw new HttpsError('unauthenticated', 'Sign in as an administrator.')
+  const role = await requireActiveAdmin(actorUid)
+  const data = request.data as { filter?: unknown }
+  if (data === null || typeof data !== 'object') throw new HttpsError('invalid-argument', 'Audit filter must be an object.')
+  const filter = data.filter === undefined ? '' : optionalString(data.filter, 'Filter').toLowerCase()
+
+  const snapshots = await getFirestore().collection('auditLogs').orderBy('timestamp', 'desc').limit(100).get()
+  return snapshots.docs
+    .map((snapshot) => serializeAuditLog(snapshot, role === 'superadmin'))
+    .filter((log) => !filter
+      || `${log.action} ${log.targetId} ${log.targetType} ${log.result}`.toLowerCase().includes(filter))
+})

@@ -1,7 +1,6 @@
 import {
   collection,
   doc,
-  getCountFromServer,
   getDocs,
   getDoc,
   limit,
@@ -111,21 +110,6 @@ function toDeletionRequest(snapshot: QueryDocumentSnapshot<DocumentData>): Accou
   }
 }
 
-function toAuditLog(snapshot: QueryDocumentSnapshot<DocumentData>): AuditLog {
-  const data = snapshot.data()
-  return {
-    id: snapshot.id,
-    actorUid: String(data.actorUid ?? ''),
-    actorEmail: String(data.actorEmail ?? ''),
-    action: String(data.action ?? ''),
-    targetId: String(data.targetId ?? ''),
-    targetType: String(data.targetType ?? ''),
-    timestamp: toDateString(data.timestamp),
-    result: String(data.result ?? ''),
-    details: String(data.details ?? ''),
-  }
-}
-
 async function writeAudit(action: string, targetId: string, targetType: string, result: string, details: string) {
   const { firestore, currentUser } = requireFirebase()
   await addDoc(collection(firestore, 'auditLogs'), {
@@ -153,19 +137,9 @@ export async function recordUnauthorizedAccess() {
 }
 
 export async function fetchAdminDashboard(): Promise<AdminDashboard> {
-  const { firestore } = requireFirebase()
-  const [total, active, disabled, recent] = await Promise.all([
-    getCountFromServer(collection(firestore, 'admins')),
-    getCountFromServer(query(collection(firestore, 'admins'), where('active', '==', true))),
-    getCountFromServer(query(collection(firestore, 'admins'), where('active', '==', false))),
-    getDocs(query(collection(firestore, 'auditLogs'), orderBy('timestamp', 'desc'), limit(10))),
-  ])
-  return {
-    totalAdminAccounts: total.data().count,
-    activeAdminAccounts: active.data().count,
-    disabledAdminAccounts: disabled.data().count,
-    recentAuditLogs: recent.docs.map(toAuditLog),
-  }
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<Record<string, never>, AdminDashboard>(callableFunctions, 'getAdminDashboard')
+  return (await call({})).data
 }
 
 export async function fetchAdminAccounts(search = '', cursor: AccountCursor | null = null): Promise<AdminAccountPage> {
@@ -327,11 +301,10 @@ export async function resetUserPassword(uid: string) {
 }
 
 export async function fetchAuditLogs(filter = ''): Promise<AuditLog[]> {
-  const { firestore } = requireFirebase()
-  const snapshots = await getDocs(query(collection(firestore, 'auditLogs'), orderBy('timestamp', 'desc'), limit(100)))
   const normalized = filter.trim().toLowerCase()
-  const logs = snapshots.docs.map(toAuditLog).filter((log) => !normalized
-    || `${log.action} ${log.targetId} ${log.targetType} ${log.result}`.toLowerCase().includes(normalized))
+  const { callableFunctions } = requireAdminManagement()
+  const call = httpsCallable<{ filter: string }, AuditLog[]>(callableFunctions, 'getAdminAuditLogs')
+  const logs = (await call({ filter: normalized })).data
   await writeAudit(normalized ? 'search_view' : 'list_view', normalized || 'audit-list', 'auditLogs', 'success', normalized)
   return logs
 }
