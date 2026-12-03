@@ -14,9 +14,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div>
           <div className="brand"><span className="brand-mark">P</span> Primera Admin</div>
           <nav className="nav">
-            <NavLink to="/admin" end className={baseLinkClass}>Overview</NavLink>
-            <NavLink to="/admin/accounts" className={baseLinkClass} aria-label="Admin accounts">Manage admin accounts</NavLink>
-            <NavLink to="/admin/audit" className={baseLinkClass} aria-label="Audit log">Audit log</NavLink>
+            {user?.role === 'superadmin' && <NavLink to="/admin" end className={baseLinkClass}>Overview</NavLink>}
+            {user?.role === 'superadmin'
+              ? <NavLink to="/admin/accounts" className={baseLinkClass} aria-label="Admin accounts">Manage admin accounts</NavLink>
+              : <NavLink to="/admin/users" className={baseLinkClass} aria-label="User accounts">Manage user accounts</NavLink>}
+            {user?.role === 'superadmin' && <NavLink to="/admin/deletions" className={baseLinkClass}>Pending user deletions</NavLink>}
+            {user?.role === 'superadmin' && <NavLink to="/admin/audit" className={baseLinkClass} aria-label="Audit log">Audit log</NavLink>}
           </nav>
         </div>
         <div className="sidebar-footer">

@@ -11,6 +11,7 @@
     "test:rules": "vitest run tests/firestore.rules.test.ts",
     "test:web": "playwright test",
     "test:web:admin-lifecycle": "playwright test tests/web/admin-lifecycle.spec.ts",
+    "test:web:account-management": "playwright test tests/web/admin-lifecycle.spec.ts tests/web/user-management.spec.ts",
     "functions:build": "npm --prefix functions run build",
     "preview": "vite preview",
     "backfill:account-summaries": "node scripts/backfill-account-summaries.mjs"

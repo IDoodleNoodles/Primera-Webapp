@@ -12,7 +12,7 @@ export function ProtectedRoute({
   allowedRoles: Role[]
   children: ReactNode
 }) {
-  const { user, verifyAdmin, logout } = useAuth()
+  const { user, loading, verifyAdmin, logout } = useAuth()
   const location = useLocation()
   const [verifiedUid, setVerifiedUid] = useState<string | null>(null)
 
@@ -24,8 +24,11 @@ export function ProtectedRoute({
     })
   }, [location.pathname, logout, user, verifyAdmin])
 
+  if (loading) return <section className="panel state-block"><p>Checking administrator access...</p></section>
   if (!user) return <Navigate to="/" replace />
-  if (!isAllowedRole(user.role, allowedRoles)) return <Navigate to="/" replace />
+  if (!isAllowedRole(user.role, allowedRoles)) {
+    return <Navigate to={user.role === 'superadmin' ? '/admin' : '/admin/users'} replace />
+  }
   if (verifiedUid !== user.uid) return <section className="panel state-block"><p>Verifying administrator access...</p></section>
   return <>{children}</>
 }

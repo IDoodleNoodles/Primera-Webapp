@@ -1,12 +1,12 @@
 # Primera Admin Portal
 
-The Primera web app is an administrator-only portal backed by Firebase Authentication, Cloud Firestore, Firebase Hosting, and a callable Cloud Function for privileged administrator lifecycle operations. The browser never receives Admin SDK credentials. Production deployment of the Cloud Function requires a Firebase project plan that supports Cloud Functions; verify billing and deployment eligibility before enabling it.
+The Primera web app is an administrator portal backed by Firebase Authentication, Cloud Firestore, Firebase Hosting, and callable Cloud Functions for privileged account lifecycle operations. The browser never receives Admin SDK credentials. Production deployment of the Cloud Functions requires a Firebase project plan that supports Cloud Functions; verify billing and deployment eligibility before enabling them.
 
 ## Web scope
 
-Administrators can list and search administrator profiles in `admins/{uid}`, create accounts with Firebase-generated UIDs, update the matching Firebase Authentication user, enable or disable both the Auth user and profile, delete both, and issue password resets. The portal does not read patient `users` or clinical collections.
+The portal enforces a role split: superadmins manage admin accounts and audit logs, while admins manage user accounts. User management lists and edits only the non-clinical fields in `accountSummaries` (name, email, username, status, created, and last active). The user interface does not read patient profiles or clinical collections.
 
-The `manageAdminAccount` callable checks the caller's active admin profile and writes lifecycle audit entries. Firestore rules deny direct client writes to `admins`; the trusted function performs the Auth/Firestore changes and compensates for failures where possible. Auth and Firestore do not share a transaction: deletion is retryable if Auth deletion succeeds but Firestore cleanup fails. Password reset uses the Firebase client SDK to send recovery instructions and never displays a password. Newly created accounts have no password set; use the reset flow to send setup instructions.
+The `manageAdminAccount` and `manageUserAccount` callables verify the caller's active role before changing accounts. Firestore rules deny direct client writes to admin profiles and deletion requests. Deletion requests disable sign-in immediately, remain cancelable for 10 days, and require manual finalization after the grace period. Superadmins can finalize admin deletions and, as a limited exception to their role scope, user deletions; they cannot otherwise browse or manage user accounts. User deletion finalization removes the Auth identity, account summary, `users/{uid}` profile and subcollections, user-keyed records in `checkins`, `goals`, `activity_logs`, `transcriptions`, `alerts`, `doctorLinkRequests`, `assignments`, and `reports`, plus doctor-to-patient assignment links. Account and Firestore operations are not one transaction, so finalization is retryable after partial failure. Lifecycle actions are audited. Password reset uses the Firebase client SDK to send recovery instructions and never displays a password. Newly created admin accounts have no password set; use the reset flow to send setup instructions.
 
 ## Provision the first administrator
 
@@ -16,7 +16,7 @@ The `manageAdminAccount` callable checks the caller's active admin profile and w
 4. Set the document field `active` to the boolean `true` (not the string `"true"`).
 5. Do not grant the web app access to `users`; administrators are authorized only by the active `admins/{uid}` document.
 
-The first active administrator must still be provisioned manually in Firebase Console. This bootstrap account can then create and manage other administrators through the callable function. Clients cannot write admin profiles directly.
+The first active superadmin must still be provisioned manually in Firebase Console, with `role` set to `superadmin`. This bootstrap account can then create and manage admin accounts through the callable function. Clients cannot write admin profiles directly.
 
 ## Development and emulator checks
 
@@ -32,13 +32,13 @@ npm run test:unit
 npx firebase emulators:exec --only firestore --project demo-primera "npm run test:rules"
 ```
 
-To test admin lifecycle against emulators, configure a disposable primary admin in `.env.test`, set `START_PORTAL=true`, then run:
+To test account lifecycle and role behavior against emulators, configure disposable primary superadmin and admin credentials in `.env.test`, set `START_PORTAL=true`, then run:
 
 ```powershell
-npx firebase emulators:exec --only auth,firestore,functions --project demo-primera "npm run test:web:admin-lifecycle"
+npx firebase emulators:exec --only auth,firestore,functions --project demo-primera "npm run test:web:account-management"
 ```
 
-The lifecycle test verifies Auth and Firestore after create, edit, disable, enable, and delete. Never point it at production accounts. Failed logins by unauthenticated users are not written to `auditLogs`; unauthenticated audit writes remain closed.
+The lifecycle test verifies Auth and Firestore after create, edit, disable, enable, and deletion scheduling/cancellation/finalization. Never point it at production accounts. Failed logins by unauthenticated users are not written to `auditLogs`; unauthenticated audit writes remain closed.
 
 ## Account-summary backfill
 
@@ -55,10 +55,12 @@ For emulator testing only, set `FIRESTORE_EMULATOR_HOST=127.0.0.1:8080` and `FIR
 
 ## Smoke test
 
-- Sign in with the provisioned admin and confirm the total, active, disabled, and recent-audit dashboard cards.
-- Open the admin account table and search by name or email.
-- Create, edit, disable/enable, delete, and reset a test administrator profile.
-- Confirm each action writes an audit entry.
+- Sign in with the provisioned superadmin and confirm the admin summary dashboard.
+- Open the admin account table and search by name or email; create, edit, disable/enable, and reset a test administrator profile.
+- Schedule admin deletion and confirm sign-in is disabled while the account remains until manual finalization after 10 days.
+- Sign in as an admin and verify user management only shows account-summary fields; edit, disable/enable, reset, and schedule/cancel a user deletion.
+- Sign in as a superadmin and finalize an eligible user deletion; confirm associated account data is removed without exposing clinical records in the UI.
+- Confirm each lifecycle action writes an audit entry and direct Firestore access remains role-restricted.
 - Request a password reset; confirm only a recovery-email confirmation is shown.
 - Open the audit log, filter it, and export CSV; confirm the export records only filter and row count.
 - Attempt login with a non-admin Auth user and confirm portal access is rejected and the user is signed out.

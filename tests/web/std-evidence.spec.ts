@@ -19,7 +19,7 @@ test.beforeAll(async () => {
   await fs.writeFile(path.join(evidenceRoot, 'assumptions.md'), [
     '# Assumptions',
     '',
-    '- Framework: Vite + React; portal routes are /, /admin, /admin/accounts, and /admin/audit.',
+    '- Framework: Vite + React; portal routes are /, /admin, /admin/accounts, /admin/users, /admin/deletions, and /admin/audit.',
     `- Backend: ${process.env.FIREBASE_BACKEND ?? 'not supplied'}; local emulators expose Auth on 9099, Firestore on 8080, and Functions on 5001.`,
     '- The application manages administrator accounts; lifecycle writes use a trusted callable function.',
     '- Tests run serially because account and audit data are shared.',

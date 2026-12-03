@@ -1,4 +1,4 @@
-export type Role = 'admin'
+export type Role = 'admin' | 'superadmin'
 
 export type UserSession = {
   uid: string
@@ -11,10 +11,37 @@ export type AdminAccount = {
   uid: string
   name: string
   email: string
-  role: string
+  role: Role
   active: boolean
   createdAt: string
   lastActive: string
+  deletionDueAt?: string
+  deletionEligible?: boolean
+  deletionStatus?: 'pending' | 'cancelling' | 'finalizing'
+}
+
+export type UserAccount = {
+  uid: string
+  name: string
+  username: string
+  email: string
+  status: 'active' | 'disabled'
+  createdAt: string
+  lastActive: string
+  deletionDueAt?: string
+  deletionEligible?: boolean
+  deletionStatus?: 'pending' | 'cancelling' | 'finalizing'
+}
+
+export type AccountDeletionRequest = {
+  uid: string
+  type: 'admin' | 'user'
+  name: string
+  email: string
+  requestedAt: string
+  deleteAfter: string
+  eligible: boolean
+  status: 'pending' | 'cancelling' | 'finalizing'
 }
 
 export type AuditLog = {
