@@ -56,6 +56,20 @@ npx firebase emulators:exec --only auth,firestore,functions --project demo-prime
 
 The lifecycle test verifies Auth and Firestore after create, edit, disable, enable, and deletion scheduling/cancellation/finalization. Never point it at production accounts. Failed logins by unauthenticated users are not written to `auditLogs`; unauthenticated audit writes remain closed.
 
+## Seed demo patient accounts
+
+The demo seeder creates 10 synthetic Firebase Auth users and matching account summaries for the admin user list. It refuses to run unless both emulators are available at the expected local addresses; it does not create clinical records or write to a live Firebase project.
+
+With Auth and Firestore emulators already running, run this in PowerShell:
+
+```powershell
+$env:FIREBASE_AUTH_EMULATOR_HOST = "127.0.0.1:9099"
+$env:FIRESTORE_EMULATOR_HOST = "127.0.0.1:8080"
+npm run seed:demo-patients
+```
+
+Then sign in to the emulator app with an admin account and open **Manage user accounts**. The demo accounts use `demo.patient.01@example.test` through `demo.patient.10@example.test`; their randomly generated passwords are not intended for sign-in. Some emulator tests clear Firestore data, so run the seeder again afterward if the demo accounts disappear.
+
 ## Account-summary backfill
 
 The local-only operator script uses a service-account JSON supplied through the environment and copies only the allowed summary fields. It is never bundled into Hosting and must not be committed.
