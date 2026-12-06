@@ -13,7 +13,6 @@
     "test:web": "playwright test",
     "test:web:admin-lifecycle": "playwright test tests/web/admin-lifecycle.spec.ts",
     "test:web:account-management": "playwright test tests/web/admin-lifecycle.spec.ts tests/web/user-management.spec.ts",
-    "functions:build": "npm --prefix functions run build",
     "preview": "vite preview",
     "seed:demo-patients": "node scripts/seed-demo-patients.mjs",
     "backfill:account-summaries": "node scripts/backfill-account-summaries.mjs"

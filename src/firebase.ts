@@ -1,7 +1,6 @@
 import { getApps, initializeApp } from 'firebase/app'
 import { connectAuthEmulator, getAuth } from 'firebase/auth'
 import { connectFirestoreEmulator, getFirestore } from 'firebase/firestore'
-import { connectFunctionsEmulator, getFunctions } from 'firebase/functions'
 
 const useEmulators = import.meta.env.DEV && import.meta.env.VITE_USE_EMULATORS === 'true'
 const firebaseConfig = {
@@ -21,10 +20,8 @@ export const app = firebaseConfigured
 
 export const auth = app ? getAuth(app) : null
 export const db = app ? getFirestore(app) : null
-export const functions = app ? getFunctions(app) : null
 
 if (useEmulators) {
   if (auth) connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true })
   if (db) connectFirestoreEmulator(db, '127.0.0.1', 8080)
-  if (functions) connectFunctionsEmulator(functions, '127.0.0.1', 5001)
 }

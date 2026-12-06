@@ -1,11 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import {
-  cancelUserAccountDeletion,
   fetchUserAccounts,
-  requestUserAccountDeletion,
   resetUserPassword,
-  setUserAccountStatus,
   updateUserAccount,
 } from '../services/portalService'
 import type { UserAccountCursor } from '../services/portalService'
@@ -26,9 +23,6 @@ export function UserManagementPage() {
   const [search, setSearch] = useState('')
   const [editing, setEditing] = useState<UserAccount | null>(null)
   const [fields, setFields] = useState({ name: '', username: '' })
-  const [pendingStatus, setPendingStatus] = useState<UserAccount | null>(null)
-  const [pendingDelete, setPendingDelete] = useState<UserAccount | null>(null)
-  const [pendingCancel, setPendingCancel] = useState<UserAccount | null>(null)
   const [pendingReset, setPendingReset] = useState<UserAccount | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -73,39 +67,6 @@ export function UserManagementPage() {
     } finally { setBusy('') }
   }
 
-  async function confirmStatus() {
-    if (!pendingStatus) return
-    setBusy('status'); setError(''); setMessage('')
-    try {
-      await setUserAccountStatus(pendingStatus.uid, pendingStatus.status !== 'active')
-      setPendingStatus(null); setMessage(`User account ${pendingStatus.status === 'active' ? 'disabled' : 'enabled'}.`); await load()
-    } catch (statusError) {
-      setError(statusError instanceof Error ? statusError.message : 'Unable to change user status.')
-    } finally { setBusy('') }
-  }
-
-  async function confirmDeletion() {
-    if (!pendingDelete) return
-    setBusy('delete'); setError(''); setMessage('')
-    try {
-      await requestUserAccountDeletion(pendingDelete.uid)
-      setPendingDelete(null); setMessage('Deletion scheduled. Sign-in is disabled and the request can be canceled during the 10-day grace period.'); await load()
-    } catch (deleteError) {
-      setError(deleteError instanceof Error ? deleteError.message : 'Unable to schedule user deletion.')
-    } finally { setBusy('') }
-  }
-
-  async function confirmCancelDeletion() {
-    if (!pendingCancel) return
-    setBusy('cancel-delete'); setError(''); setMessage('')
-    try {
-      await cancelUserAccountDeletion(pendingCancel.uid)
-      setPendingCancel(null); setMessage('User deletion canceled.'); await load()
-    } catch (cancelError) {
-      setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel user deletion.')
-    } finally { setBusy('') }
-  }
-
   async function confirmReset() {
     if (!pendingReset) return
     setBusy('reset'); setError(''); setMessage('')
@@ -117,10 +78,8 @@ export function UserManagementPage() {
     } finally { setBusy('') }
   }
 
-  const pendingAction = pendingStatus || pendingDelete || pendingCancel || pendingReset
-
   return <div className="page">
-    <header className="page-header"><div><p className="eyebrow">User management</p><h2>User accounts</h2><p>Only account-summary details are shown; patient and clinical records are not accessible here.</p></div></header>
+    <header className="page-header"><div><p className="eyebrow">User management</p><h2>User accounts</h2><p>Only account-summary details are shown; patient and clinical records are not accessible here. Status changes and account deletion require a trusted backend and are unavailable in this deployment.</p></div></header>
     {message && <p className="form-message" role="status">{message}</p>}
     {error && accounts.length > 0 && <p className="form-error" role="alert">{error}</p>}
     <section className="panel">
@@ -134,18 +93,9 @@ export function UserManagementPage() {
                   <thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Status</th><th>Created</th><th>Last active</th><th>Actions</th></tr></thead>
                   <tbody>{accounts.map((account) => <tr key={account.uid} data-testid={`user-row-${account.email}`}>
                     <td>{account.name}</td><td>{account.username || '-'}</td><td>{account.email}</td>
-                    <td><span className={`status-badge ${account.deletionDueAt ? 'status-warning' : account.status === 'active' ? 'status-good' : 'status-warning'}`}>{account.deletionDueAt ? `deletion ${account.deletionStatus}` : account.status}</span></td>
+                    <td><span className={`status-badge ${account.status === 'active' ? 'status-good' : 'status-warning'}`}>{account.status}</span></td>
                     <td>{formatDate(account.createdAt)}</td><td>{formatDate(account.lastActive)}</td>
-                    <td className="table-actions">{account.deletionDueAt ? <>
-                      {account.deletionStatus === 'pending' && !account.deletionEligible && <button className="button" onClick={() => setPendingCancel(account)}>Cancel deletion</button>}
-                      {account.deletionStatus !== 'pending' && <small>{account.deletionStatus === 'cancelling' ? 'Cancellation in progress' : 'Awaiting superadmin finalization'}</small>}
-                      <small>Due {formatDate(account.deletionDueAt)}</small>
-                    </> : <>
-                      <button className="button" onClick={() => { setEditing(account); setFields({ name: account.name, username: account.username }) }}>Edit</button>
-                      <button className="button" onClick={() => setPendingStatus(account)}>{account.status === 'active' ? 'Disable' : 'Enable'}</button>
-                      <button className="button" data-testid="user-reset-password-btn" onClick={() => setPendingReset(account)}>Reset password</button>
-                      <button className="button" onClick={() => setPendingDelete(account)}>Schedule deletion</button>
-                    </>}</td>
+                    <td className="table-actions"><button className="button" onClick={() => { setEditing(account); setFields({ name: account.name, username: account.username }) }}>Edit</button><button className="button" data-testid="user-reset-password-btn" onClick={() => setPendingReset(account)}>Reset password</button></td>
                   </tr>)}</tbody>
                 </table>
               </div>
@@ -158,11 +108,11 @@ export function UserManagementPage() {
       <p>Email and clinical profile fields are read-only in user management.</p>
       <div className="form-actions"><button className="button primary" disabled={busy !== ''}>Save changes</button><button type="button" className="button" onClick={() => setEditing(null)}>Cancel</button></div>
     </form></section>}
-    {pendingAction && <div className="confirmation-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true">
-      <h3>{pendingStatus ? `${pendingStatus.status === 'active' ? 'Disable' : 'Enable'} user account?` : pendingDelete ? 'Schedule user deletion?' : pendingCancel ? 'Cancel user deletion?' : 'Send password reset email?'}</h3>
-      <p>{pendingStatus ? `This will ${pendingStatus.status === 'active' ? 'prevent' : 'allow'} the user from signing in.` : pendingDelete ? `Disable sign-in for ${pendingDelete.email} now and schedule deletion after a 10-day grace period? You can cancel during that period.` : pendingCancel ? `Restore ${pendingCancel.email} to its previous status?` : `Recovery instructions will be sent to ${pendingReset?.email}. No password will be displayed.`}</p>
-      <div className="form-actions"><button className="button primary" data-testid="user-confirm-btn" disabled={busy !== ''} onClick={() => void (pendingStatus ? confirmStatus() : pendingDelete ? confirmDeletion() : pendingCancel ? confirmCancelDeletion() : confirmReset())}>Confirm</button>
-        <button className="button" data-testid="user-cancel-btn" onClick={() => { setPendingStatus(null); setPendingDelete(null); setPendingCancel(null); setPendingReset(null) }}>Cancel</button></div>
+    {pendingReset && <div className="confirmation-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true">
+      <h3>Send password reset email?</h3>
+      <p>Recovery instructions will be sent to {pendingReset.email}. No password will be displayed.</p>
+      <div className="form-actions"><button className="button primary" data-testid="user-confirm-btn" disabled={busy !== ''} onClick={() => void confirmReset()}>Confirm</button>
+        <button className="button" data-testid="user-cancel-btn" onClick={() => setPendingReset(null)}>Cancel</button></div>
     </section></div>}
   </div>
 }

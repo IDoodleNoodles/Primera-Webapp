@@ -1,19 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import {
-  cancelAdminAccountDeletion,
-  createAdminAccount,
-  finalizeAdminAccountDeletion,
   fetchAdminDashboard,
   fetchAdminAccounts,
   fetchAuditLogs,
   recordAuditExport,
   resetAdminPassword,
-  requestAdminAccountDeletion,
-  setAdminAccountStatus,
-  updateAdminAccount,
 } from '../services/portalService'
 import type { AccountCursor, AdminDashboard } from '../services/portalService'
 import type { AdminAccount, AuditLog } from '../types'
@@ -87,13 +80,6 @@ function Accounts() {
   const [accounts, setAccounts] = useState<AdminAccount[]>([])
   const [nextCursor, setNextCursor] = useState<Awaited<ReturnType<typeof fetchAdminAccounts>>['nextCursor']>(null)
   const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState<AdminAccount | null>(null)
-  const [fields, setFields] = useState({ name: '', email: '', role: 'admin' as 'admin' | 'superadmin' })
-  const [creating, setCreating] = useState(false)
-  const [pendingDelete, setPendingDelete] = useState<AdminAccount | null>(null)
-  const [pendingCancel, setPendingCancel] = useState<AdminAccount | null>(null)
-  const [pendingFinalize, setPendingFinalize] = useState<AdminAccount | null>(null)
-  const [pendingStatus, setPendingStatus] = useState<AdminAccount | null>(null)
   const [pendingReset, setPendingReset] = useState<AdminAccount | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -123,67 +109,6 @@ function Accounts() {
     return () => window.clearTimeout(timer)
   }, [load])
 
-  async function saveCreate(event: FormEvent) {
-    event.preventDefault(); setBusy('create'); setError(''); setMessage('')
-    try {
-      const uid = await createAdminAccount(fields)
-      setCreating(false); setFields({ name: '', email: '', role: 'admin' })
-      setMessage(`Admin account created with UID ${uid}. Send a password reset so the administrator can set a password.`); await load()
-    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Unable to create administrator account.') }
-    finally { setBusy('') }
-  }
-
-  async function saveEdit(event: FormEvent) {
-    event.preventDefault()
-    if (!editing) return
-    setBusy('edit'); setError(''); setMessage('')
-    try {
-      await updateAdminAccount(editing.uid, fields)
-      setEditing(null); setMessage('Admin account updated.'); await load()
-    } catch (saveError) { setError(saveError instanceof Error ? saveError.message : 'Unable to update administrator account.') }
-    finally { setBusy('') }
-  }
-
-  async function confirmStatus() {
-    if (!pendingStatus) return
-    setBusy('status'); setError(''); setMessage('')
-    try {
-      await setAdminAccountStatus(pendingStatus.uid, !pendingStatus.active)
-      setPendingStatus(null); setMessage(`Admin account ${pendingStatus.active ? 'disabled' : 'enabled'}.`); await load()
-    } catch (statusError) { setError(statusError instanceof Error ? statusError.message : 'Unable to change administrator status.') }
-    finally { setBusy('') }
-  }
-
-  async function confirmDelete() {
-    if (!pendingDelete) return
-    setBusy('delete'); setError(''); setMessage('')
-    try {
-      await requestAdminAccountDeletion(pendingDelete.uid)
-      setPendingDelete(null); setMessage('Admin deletion scheduled. Sign-in is disabled and the account can be restored during the 10-day grace period.'); await load()
-    } catch (deleteError) { setError(deleteError instanceof Error ? deleteError.message : 'Unable to delete administrator account.') }
-    finally { setBusy('') }
-  }
-
-  async function confirmCancelDeletion() {
-    if (!pendingCancel) return
-    setBusy('cancel-delete'); setError(''); setMessage('')
-    try {
-      await cancelAdminAccountDeletion(pendingCancel.uid)
-      setPendingCancel(null); setMessage('Admin deletion canceled.'); await load()
-    } catch (cancelError) { setError(cancelError instanceof Error ? cancelError.message : 'Unable to cancel administrator deletion.') }
-    finally { setBusy('') }
-  }
-
-  async function confirmFinalizeDeletion() {
-    if (!pendingFinalize) return
-    setBusy('finalize-delete'); setError(''); setMessage('')
-    try {
-      await finalizeAdminAccountDeletion(pendingFinalize.uid)
-      setPendingFinalize(null); setMessage('Admin account permanently deleted.'); await load()
-    } catch (finalizeError) { setError(finalizeError instanceof Error ? finalizeError.message : 'Unable to finalize administrator deletion.') }
-    finally { setBusy('') }
-  }
-
   async function confirmReset() {
     if (!pendingReset) return
     setBusy('reset'); setError(''); setMessage('')
@@ -195,7 +120,7 @@ function Accounts() {
   }
 
   return <div className="page">
-    <header className="page-header"><div><p className="eyebrow">Administrator management</p><h2>Admin accounts</h2></div><div className="form-actions"><button className="button" disabled={loading} onClick={() => void load()}>Refresh</button><button className="button primary" onClick={() => { setCreating(true); setEditing(null); setFields({ name: '', email: '', role: 'admin' }) }}>Create admin</button></div></header>
+    <header className="page-header"><div><p className="eyebrow">Administrator management</p><h2>Admin accounts</h2><p>Account provisioning, sign-in status, and deletion require a trusted backend and are unavailable in this deployment.</p></div><button className="button" disabled={loading} onClick={() => void load()}>Refresh</button></header>
     {message && <p className="form-message" data-testid="admin-success-msg" role="status">{message}</p>}
     {error && accounts.length > 0 && <p className="form-error" role="alert">{error}</p>}
     <section className="panel">
@@ -217,20 +142,9 @@ function Accounts() {
                     <td>{account.name}</td>
                     <td>{account.email}</td>
                     <td>{account.role}</td>
-                    <td><span className={`status-badge ${account.deletionDueAt ? 'status-warning' : account.active ? 'status-good' : 'status-warning'}`}>{account.deletionDueAt ? `deletion ${account.deletionStatus}` : account.active ? 'active' : 'disabled'}</span></td>
+                    <td><span className={`status-badge ${account.active ? 'status-good' : 'status-warning'}`}>{account.active ? 'active' : 'disabled'}</span></td>
                     <td>{formatDate(account.createdAt)}</td>
-                    <td className="table-actions">
-                      {account.deletionDueAt ? <>
-                        {account.deletionStatus === 'pending' && !account.deletionEligible && <button className="button" onClick={() => setPendingCancel(account)}>Cancel deletion</button>}
-                        {account.deletionStatus === 'cancelling' ? <small>Cancellation in progress</small> : <button className="button" disabled={!account.deletionEligible} onClick={() => setPendingFinalize(account)}>{account.deletionStatus === 'finalizing' ? 'Retry finalization' : 'Finalize deletion'}</button>}
-                        <small>Due {formatDate(account.deletionDueAt)}</small>
-                      </> : <>
-                        <button className="button" onClick={() => { setEditing(account); setCreating(false); setFields({ name: account.name, email: account.email, role: account.role }) }}>Edit</button>
-                        <button className="button" onClick={() => setPendingStatus(account)}>{account.active ? 'Disable' : 'Enable'}</button>
-                        <button className="button" data-testid="reset-password-btn" onClick={() => setPendingReset(account)}>Reset password</button>
-                        <button className="button" onClick={() => setPendingDelete(account)}>Schedule deletion</button>
-                      </>}
-                    </td>
+                    <td className="table-actions"><button className="button" data-testid="reset-password-btn" onClick={() => setPendingReset(account)}>Reset password</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -240,8 +154,7 @@ function Accounts() {
         </>
       )}
     </section>
-    {(creating || editing) && <section className="panel confirmation-dialog"><h3>{editing ? 'Edit admin account' : 'Create admin account'}</h3><form className="admin-form" onSubmit={(event) => void (editing ? saveEdit(event) : saveCreate(event))}><label>Name<input value={fields.name} onChange={(event) => setFields({ ...fields, name: event.target.value })} required /></label><label>Email<input type="email" value={fields.email} onChange={(event) => setFields({ ...fields, email: event.target.value })} required /></label><label>Role<select value={fields.role} onChange={(event) => setFields({ ...fields, role: event.target.value as 'admin' | 'superadmin' })}><option value="admin">Admin</option><option value="superadmin">Superadmin</option></select></label><div className="form-actions"><button className="button primary" disabled={busy !== ''}>{editing ? 'Save changes' : 'Create admin'}</button><button type="button" className="button" onClick={() => { setCreating(false); setEditing(null) }}>Cancel</button></div></form></section>}
-    {(pendingStatus || pendingDelete || pendingCancel || pendingFinalize || pendingReset) && <div className="confirmation-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true"><h3>{pendingStatus ? `${pendingStatus.active ? 'Disable' : 'Enable'} admin account?` : pendingDelete ? 'Schedule admin deletion?' : pendingCancel ? 'Cancel admin deletion?' : pendingFinalize ? 'Permanently delete admin account?' : 'Send password reset email?'}</h3><p>{pendingStatus ? `This will ${pendingStatus.active ? 'prevent' : 'allow'} the administrator from signing in.` : pendingDelete ? `Disable sign-in for ${pendingDelete.email} now and schedule deletion after a 10-day grace period? You can cancel during that period.` : pendingCancel ? `Restore the administrator account for ${pendingCancel.email} to its previous status?` : pendingFinalize ? `Permanently delete ${pendingFinalize.email}? This cannot be undone.` : `Recovery instructions will be sent to ${pendingReset?.email}. No password will be displayed.`}</p><div className="form-actions"><button className="button primary" data-testid="admin-confirm-btn" disabled={busy !== ''} onClick={() => void (pendingStatus ? confirmStatus() : pendingDelete ? confirmDelete() : pendingCancel ? confirmCancelDeletion() : pendingFinalize ? confirmFinalizeDeletion() : confirmReset())}>Confirm</button><button className="button" data-testid="admin-cancel-btn" onClick={() => { setPendingStatus(null); setPendingDelete(null); setPendingCancel(null); setPendingFinalize(null); setPendingReset(null) }}>Cancel</button></div></section></div>}
+    {pendingReset && <div className="confirmation-backdrop"><section className="confirmation-dialog" role="dialog" aria-modal="true"><h3>Send password reset email?</h3><p>Recovery instructions will be sent to {pendingReset.email}. No password will be displayed.</p><div className="form-actions"><button className="button primary" data-testid="admin-confirm-btn" disabled={busy !== ''} onClick={() => void confirmReset()}>Confirm</button><button className="button" data-testid="admin-cancel-btn" onClick={() => setPendingReset(null)}>Cancel</button></div></section></div>}
   </div>
 }
 
@@ -288,13 +201,14 @@ export function AdminPage({ section }: { section: Section }) {
   }, [])
 
   useEffect(() => {
-    if (section !== 'overview' || !user) return
+    if (section !== 'overview' || user?.role !== 'superadmin') return
     const timer = window.setTimeout(() => { void loadDashboard() }, 0)
     return () => window.clearTimeout(timer)
   }, [loadDashboard, section, user])
 
   if (section === 'accounts') return <Accounts />
   if (section === 'audit') return <Audit />
+  if (user?.role === 'admin') return <div className="page"><header className="page-header"><div><p className="eyebrow">Admin portal</p><h2>Account overview</h2></div><Link className="button primary" to="/admin/users">Manage user accounts</Link></header><section className="panel"><p>Admin account metrics and audit reports are available to superadmins in this deployment.</p></section></div>
   if (error) return <div className="page"><ErrorState message={error} retry={() => void loadDashboard()} /></div>
   if (!dashboard) return <div className="page"><section className="panel state-block"><p>Loading dashboard...</p></section></div>
   return <Overview dashboard={dashboard} showDetails={showDetails} />

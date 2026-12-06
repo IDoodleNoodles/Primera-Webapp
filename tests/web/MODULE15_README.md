@@ -14,7 +14,7 @@
 
 ```powershell
 $env:START_PORTAL = 'true'
-npx firebase emulators:exec --only auth,firestore,functions --project demo-primera "npx playwright test tests/web/module15.spec.ts"
+npx firebase emulators:exec --only auth,firestore --project demo-primera "npx playwright test tests/web/module15.spec.ts"
 ```
 
 The suite logs in with an admin, searches for a separate test admin, cancels and confirms reset issuance, checks password exposure, optionally follows `RESET_LINK`, and verifies the audit log. Never run this suite against production accounts.

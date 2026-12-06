@@ -19,9 +19,9 @@ test.beforeAll(async () => {
   await fs.writeFile(path.join(evidenceRoot, 'assumptions.md'), [
     '# Assumptions',
     '',
-    '- Framework: Vite + React; portal routes are /, /admin, /admin/accounts, /admin/users, /admin/deletions, and /admin/audit.',
-    `- Backend: ${process.env.FIREBASE_BACKEND ?? 'not supplied'}; local emulators expose Auth on 9099, Firestore on 8080, and Functions on 5001.`,
-    '- The application manages administrator accounts; lifecycle writes use a trusted callable function.',
+    '- Framework: Vite + React; portal routes are /, /admin, /admin/accounts, /admin/users, and /admin/audit.',
+    `- Backend: ${process.env.FIREBASE_BACKEND ?? 'not supplied'}; local emulators expose Auth on 9099 and Firestore on 8080.`,
+    '- The Spark-compatible portal supports account-summary edits and password resets; trusted-backend lifecycle controls are not exposed.',
     '- Tests run serially because account and audit data are shared.',
     '- Credentials are read from .env.test and are never written to evidence.',
     '- Destructive lifecycle scenarios use a separate disposable test administrator, never the signed-in account.',
@@ -172,35 +172,24 @@ test('3.13 Manage accounts', async ({ page }) => {
   })
 })
 
-test('3.14-3.15 status and password reset', async ({ page }) => {
+test('3.14-3.15 lifecycle limits and password reset', async ({ page }) => {
   await signIn(page)
   await page.getByRole('link', { name: 'Manage admin accounts' }).first().click()
+  await recordStep(page, '3.14', '1', 'lifecycle_controls_unavailable', 'Admin lifecycle controls are unavailable without a trusted backend.', async () => {
+    await expect(page.getByRole('button', { name: 'Create admin' })).toHaveCount(0)
+    await expect(page.locator('body')).toContainText('Account provisioning, sign-in status, and deletion require a trusted backend')
+  })
   if (!testAdminEmail || testAdminEmail === primaryEmail || !testAdminCurrentPassword) {
-    recordSkipped('3.14-3.15', '1-4', 'admin_status_and_password_reset', 'Status and reset lifecycle for a separate disposable admin account.', 'Set TEST_ADMIN_EMAIL and TEST_ADMIN_CURRENT_PASSWORD to a separate emulator administrator account.')
+    recordSkipped('3.15', '1-4', 'admin_password_reset', 'Password reset for a separate disposable admin account.', 'Set TEST_ADMIN_EMAIL and TEST_ADMIN_CURRENT_PASSWORD to a separate emulator administrator account.')
     return
   }
   await page.getByLabel('Search admin accounts').fill(testAdminEmail)
   const testAdminRow = page.getByTestId(`admin-row-${testAdminEmail}`)
   await expect(testAdminRow).toBeVisible()
-  await recordStep(page, '3.14', '1', 'status_controls', 'Account status controls are visible.', async () => {
-    await expect(testAdminRow.getByRole('button', { name: 'Disable' })).toBeVisible()
-    await expect(testAdminRow.getByRole('button', { name: 'Enable' })).toHaveCount(0)
-  })
   await recordStep(page, '3.15', '1', 'password_reset_control', 'Password reset control is visible without exposing a password.', async () => {
     await expect(testAdminRow.getByRole('button', { name: 'Reset password' })).toBeVisible()
     await assertNoPasswordContent(page)
     await expect(page.locator('body')).not.toContainText(testAdminCurrentPassword)
-  })
-  await recordStep(page, '3.14', '2-7', 'status_lifecycle', 'Disable and re-enable confirmations and auditable status states are shown.', async () => {
-    await testAdminRow.getByRole('button', { name: 'Disable' }).click()
-    await expect(page.getByRole('dialog')).toContainText('prevent the administrator from signing in')
-    await page.getByTestId('admin-confirm-btn').click()
-    await expect(page.getByTestId('admin-success-msg')).toHaveText('Admin account disabled.')
-    await expect(testAdminRow.getByText('disabled', { exact: true })).toBeVisible()
-    await testAdminRow.getByRole('button', { name: 'Enable' }).click()
-    await page.getByTestId('admin-confirm-btn').click()
-    await expect(page.getByTestId('admin-success-msg')).toHaveText('Admin account enabled.')
-    await expect(testAdminRow.getByText('active', { exact: true })).toBeVisible()
   })
   await recordStep(page, '3.15', '2-4', 'reset_confirmation', 'Password reset confirmation is shown without exposing a password.', async () => {
     await testAdminRow.getByRole('button', { name: 'Reset password' }).click()

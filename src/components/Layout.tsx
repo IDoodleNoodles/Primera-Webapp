@@ -18,8 +18,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {user?.role === 'superadmin'
               ? <NavLink to="/admin/accounts" className={baseLinkClass} aria-label="Admin accounts">Manage admin accounts</NavLink>
               : <NavLink to="/admin/users" className={baseLinkClass} aria-label="User accounts">Manage user accounts</NavLink>}
-            {user?.role === 'superadmin' && <NavLink to="/admin/deletions" className={baseLinkClass}>Pending user deletions</NavLink>}
-            <NavLink to="/admin/audit" className={baseLinkClass} aria-label="Audit log">Audit log</NavLink>
+            {user?.role === 'superadmin' && <NavLink to="/admin/audit" className={baseLinkClass} aria-label="Audit log">Audit log</NavLink>}
           </nav>
         </div>
         <div className="sidebar-footer">

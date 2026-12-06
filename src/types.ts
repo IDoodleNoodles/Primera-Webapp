@@ -15,9 +15,6 @@ export type AdminAccount = {
   active: boolean
   createdAt: string
   lastActive: string
-  deletionDueAt?: string
-  deletionEligible?: boolean
-  deletionStatus?: 'pending' | 'cancelling' | 'finalizing'
 }
 
 export type UserAccount = {
@@ -28,20 +25,6 @@ export type UserAccount = {
   status: 'active' | 'disabled'
   createdAt: string
   lastActive: string
-  deletionDueAt?: string
-  deletionEligible?: boolean
-  deletionStatus?: 'pending' | 'cancelling' | 'finalizing'
-}
-
-export type AccountDeletionRequest = {
-  uid: string
-  type: 'admin' | 'user'
-  name: string
-  email: string
-  requestedAt: string
-  deleteAfter: string
-  eligible: boolean
-  status: 'pending' | 'cancelling' | 'finalizing'
 }
 
 export type AuditLog = {
