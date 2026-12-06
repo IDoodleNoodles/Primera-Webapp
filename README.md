@@ -22,6 +22,22 @@ The first active superadmin must still be provisioned manually in Firebase Conso
 
 Copy `.env.local.example` to `.env.local`, add the Firebase web configuration, and enable Email/Password sign-in. For local checks, set `VITE_USE_EMULATORS=true`; the app uses the `demo-primera` Auth, Firestore, and Functions emulators.
 
+## Staging against Firebase
+
+Run the local app against the cloud Firebase project `primera-eafe6` with:
+
+```powershell
+npm run dev:staging
+```
+
+This mode explicitly disables the emulators and targets that project. Ensure `.env.local` contains its Firebase web configuration and that Email/Password sign-in is enabled. The staging app uses real Auth, Firestore, and Functions resources; use test accounts/data only. If its rules or callable Functions have not been deployed, deploy them to this project explicitly:
+
+```powershell
+npx firebase deploy --only firestore:rules,functions --project primera-eafe6
+```
+
+Cloud Functions deployment may require billing to be enabled for the Firebase project. Do not use this command unless `primera-eafe6` is intended as the staging project.
+
 ```powershell
 npm install
 npm --prefix functions install
